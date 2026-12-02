@@ -110,7 +110,6 @@ export function LocalAdjustSection({ clip }: { clip: Clip }) {
   const { t } = useTranslation();
   const regions = clip.localAdjusts ?? [];
   const selectedId = useStore((s) => s.selectedLocalAdjustId);
-  const currentTimeMs = useStore((s) => s.currentTimeMs);
   const active = regions.find((a) => a.id === selectedId) ?? null;
 
   const add = () => {
@@ -299,12 +298,12 @@ export function LocalAdjustSection({ clip }: { clip: Clip }) {
                   onLive={(prop, v) =>
                     useStore
                       .getState()
-                      .setClipLocalAdjustMotionLive(clip.id, active.id, prop, v, currentTimeMs)
+                      .setClipLocalAdjustMotionLive(clip.id, active.id, prop, v, useStore.getState().currentTimeMs)
                   }
                   onToggleKey={(prop) =>
                     useStore
                       .getState()
-                      .toggleClipLocalAdjustMotionKeyframe(clip.id, active.id, prop, currentTimeMs)
+                      .toggleClipLocalAdjustMotionKeyframe(clip.id, active.id, prop, useStore.getState().currentTimeMs)
                   }
                   onMotion={(motion) =>
                     useStore.getState().setClipLocalAdjust(clip.id, active.id, { motion })

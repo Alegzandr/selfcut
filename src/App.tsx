@@ -51,29 +51,53 @@ const PREVIEW_FRAC_KEY = "selfcut.previewFrac";
 const DEFAULT_PREVIEW_FRAC = 0.42;
 
 /** Draggable horizontal divider: resize the preview/timeline split (desktop). */
-function SplitHandle({ onFrac }: { onFrac: (frac: number) => void }) {
+function SplitHandle({ onFrac }: { onFrac: (frac: number, commit: boolean) => void }) {
   const { t } = useTranslation();
-  const dragging = useRef(false);
+  // Top edge of the preview row, read once per drag: what sits above it (menu
+  // bar, top bar, any banner) is not a constant, and a guessed offset parks the
+  // divider that far from the pointer.
+  const rowTop = useRef<number | null>(null);
+  const fracAt = (clientY: number) => (clientY - (rowTop.current ?? 0)) / window.innerHeight;
   return (
     <div
       className="group relative z-10 -my-1 h-2 flex-none cursor-row-resize touch-none"
       title={t("app.split.handle")}
       onPointerDown={(e) => {
-        dragging.current = true;
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        const row = e.currentTarget.previousElementSibling;
+        rowTop.current = row ? row.getBoundingClientRect().top : 0;
+        e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (!dragging.current) return;
-        // TopBar is 48px tall; the fraction is over the full viewport height.
-        onFrac((e.clientY - 48) / window.innerHeight);
+        if (rowTop.current === null) return;
+        onFrac(fracAt(e.clientY), false);
       }}
-      onPointerUp={() => (dragging.current = false)}
-      onPointerCancel={() => (dragging.current = false)}
-      onDoubleClick={() => onFrac(DEFAULT_PREVIEW_FRAC)}
+      onPointerUp={(e) => {
+        if (rowTop.current === null) return;
+        onFrac(fracAt(e.clientY), true);
+        rowTop.current = null;
+      }}
+      onPointerCancel={() => (rowTop.current = null)}
+      onDoubleClick={() => onFrac(DEFAULT_PREVIEW_FRAC, true)}
     >
       <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-zinc-800 transition-colors group-hover:h-1 group-hover:bg-brand-500/60" />
     </div>
   );
+}
+
+/** localStorage that cannot throw: private modes and a full quota both do. */
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writePref(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* the preference just will not persist */
+  }
 }
 
 export default function App() {
@@ -86,13 +110,15 @@ export default function App() {
   const droppingOnTimeline = useStore((s) => s.dropPreview !== null);
   const coarse = useIsCoarsePointer();
   const [previewFrac, setPreviewFrac] = useState(() => {
-    const stored = Number(localStorage.getItem(PREVIEW_FRAC_KEY));
+    const stored = Number(readPref(PREVIEW_FRAC_KEY));
     return stored >= 0.2 && stored <= 0.65 ? stored : DEFAULT_PREVIEW_FRAC;
   });
-  const applyPreviewFrac = (frac: number) => {
+  // Stored once the drag ends, not on every pointermove: a synchronous storage
+  // write per move is work on the one thread the drag needs free.
+  const applyPreviewFrac = (frac: number, commit: boolean) => {
     const clamped = Math.min(0.65, Math.max(0.2, frac));
     setPreviewFrac(clamped);
-    localStorage.setItem(PREVIEW_FRAC_KEY, String(clamped));
+    if (commit) writePref(PREVIEW_FRAC_KEY, String(clamped));
   };
 
   useEditorHotkeys();
@@ -209,7 +235,7 @@ function SoftwareRenderingBanner() {
   const { t } = useTranslation();
   // Probed once per session: the renderer cannot change while the page lives.
   const [software] = useState(() => {
-    if (localStorage.getItem(GPU_WARNING_KEY) === "1") return false;
+    if (readPref(GPU_WARNING_KEY) === "1") return false;
     return isSoftwareRendering();
   });
   const [dismissed, setDismissed] = useState(false);
@@ -224,7 +250,7 @@ function SoftwareRenderingBanner() {
         title={t("gpu.dismiss")}
         aria-label={t("gpu.dismiss")}
         onClick={() => {
-          localStorage.setItem(GPU_WARNING_KEY, "1");
+          writePref(GPU_WARNING_KEY, "1");
           setDismissed(true);
         }}
       >

@@ -705,7 +705,16 @@ function getGrader(): ColorGrader | null {
       return null;
     }
     const canvas = new OffscreenCanvas(1, 1);
-    const gl = canvas.getContext('webgl2', { premultipliedAlpha: false });
+    const gl = canvas.getContext('webgl2', {
+      premultipliedAlpha: false,
+      // The pass is one fullscreen triangle with no depth test and no edge
+      // inside the viewport. The defaults would give it a multisampled colour
+      // buffer, a resolve on every draw and a depth buffer, all sized to the
+      // source frame - at 4K, for nothing.
+      antialias: false,
+      depth: false,
+      stencil: false,
+    });
     if (!gl) {
       graderState = 'unsupported';
       return null;

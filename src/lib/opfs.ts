@@ -233,3 +233,29 @@ export async function removeExportScratch(): Promise<void> {
     /* no OPFS, or nothing there to remove */
   }
 }
+
+/**
+ * Delete one scratch file by name: the leftover of a render that failed or was
+ * cancelled.
+ *
+ * Nobody will ever download a file whose render did not finish, yet the sweep
+ * spares the newest entry (it is usually a finished export still downloading) -
+ * so the partial stayed on disk through the whole of the next render, two
+ * multi-gigabyte files side by side on the devices with the least room.
+ *
+ * Retried, because the worker that held the file's sync access handle has only
+ * just been terminated and the browser releases that lock on its own schedule.
+ */
+export async function discardExportScratch(name: string): Promise<void> {
+  const dir = await scratchDir();
+  if (!dir) return;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await dir.removeEntry(name);
+      return;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'NotFoundError') return;
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
+}

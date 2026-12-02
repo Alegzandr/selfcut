@@ -22,7 +22,7 @@ import {
  * its media too, so an abandoned project never keeps taking up storage.
  */
 export function ProjectLibrary() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const dialog = useEnterMotion({ y: 8, scale: 0.96 });
   const open = useStore((s) => s.projectLibraryOpen);
   const projects = useStore((s) => s.projects);
@@ -56,7 +56,7 @@ export function ProjectLibrary() {
   };
 
   const fmtDate = (ms: number | undefined): string =>
-    ms ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    ms ? new Date(ms).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
   return (
     <AnimatePresence>

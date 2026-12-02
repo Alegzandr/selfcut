@@ -17,6 +17,11 @@ import type { DrawableFrame } from '../media/stillImage';
  *
  * Built lazily: a frame can be superseded before anything draws it.
  */
+interface BlendScratch {
+  canvas: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+}
+
 class BlendedSample implements DrawableFrame {
   private canvas: OffscreenCanvas | null = null;
   private failed = false;
@@ -25,6 +30,8 @@ class BlendedSample implements DrawableFrame {
     private readonly a: VideoSample,
     private readonly b: VideoSample,
     private readonly mix: number,
+    /** The reader's one scratch surface; see `ClipReader.blendScratch`. */
+    private readonly scratch: (w: number, h: number) => BlendScratch | null,
   ) {}
 
   get displayWidth(): number {
@@ -54,12 +61,12 @@ class BlendedSample implements DrawableFrame {
     const w = this.a.displayWidth;
     const h = this.a.displayHeight;
     try {
-      const canvas = new OffscreenCanvas(w, h);
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) {
+      const scratch = this.scratch(w, h);
+      if (!scratch) {
         this.failed = true;
         return null;
       }
+      const { canvas, ctx } = scratch;
       this.a.draw(ctx, 0, 0, w, h, 0, 0, w, h);
       ctx.globalAlpha = this.mix;
       this.b.draw(ctx, 0, 0, w, h, 0, 0, w, h);
@@ -120,6 +127,28 @@ export class ClipReader {
   private current: VideoSample | null = null;
   private lookahead: VideoSample | null = null;
   private lastSec = 0;
+  /**
+   * The surface every blended frame of this clip is composed on.
+   *
+   * One per reader instead of one per output frame: a 4K slow-motion stretch
+   * was otherwise 33 MB of canvas per frame handed to the collector, in a
+   * worker whose memory pressure is what decides how fast it decodes. Sharing
+   * is safe for the same reason `current` and `lookahead` are: a frame is drawn
+   * before the reader is asked for the next one.
+   */
+  private scratch: BlendScratch | null = null;
+  private blendScratch = (w: number, h: number): BlendScratch | null => {
+    if (!this.scratch) {
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return null;
+      this.scratch = { canvas, ctx };
+    } else if (this.scratch.canvas.width !== w || this.scratch.canvas.height !== h) {
+      this.scratch.canvas.width = w;
+      this.scratch.canvas.height = h;
+    }
+    return this.scratch;
+  };
 
   constructor(
     private readonly clip: Clip,
@@ -191,7 +220,7 @@ export class ClipReader {
       // frames: there is no weight to compute, so show the first alone.
       if (span > 0) {
         const mix = Math.min(1, Math.max(0, (target - from) / span));
-        return new BlendedSample(this.current, this.lookahead, mix);
+        return new BlendedSample(this.current, this.lookahead, mix, this.blendScratch);
       }
     }
     // Past the last frame of the source, the clip holds on its final frame.
@@ -201,6 +230,11 @@ export class ClipReader {
   /** Release the iterator and every frame it still holds. */
   async close(): Promise<void> {
     await this.stopIterator();
+    if (this.scratch) {
+      this.scratch.canvas.width = 0;
+      this.scratch.canvas.height = 0;
+      this.scratch = null;
+    }
   }
 
   private async stopIterator(): Promise<void> {

@@ -284,6 +284,21 @@ export function ExportSheet() {
     useStore.getState().setExportOpen(false);
   };
 
+  // Reload, close-tab and the back swipe all end a render without a word, and
+  // every other way out of the sheet is already disabled while one runs. The
+  // listener exists only for the length of the render: a page with a
+  // `beforeunload` handler is not eligible for the back/forward cache.
+  useEffect(() => {
+    if (phase.kind !== 'rendering') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Still what Safari and older Chromium key the prompt on.
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [phase.kind]);
+
   // Escape closes the sheet - except mid-render, where closing would silently
   // throw away the export (cancel stays an explicit button press).
   useEffect(() => {
