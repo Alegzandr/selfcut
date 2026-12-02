@@ -33,7 +33,7 @@ import { syncLuts } from './colorPass';
 import { SCOPE_SAMPLE_WIDTH } from './scopes';
 import { hasScopeListeners, publishScopeFrame } from './scopeBus';
 import { renderPreviewFrame, subscribeRenderPreview } from '../export/renderPreviewBus';
-import { MixScheduler, audioMixDelta, outputLatencyS } from './audioMix';
+import { MIX_RELEASE_S, MixScheduler, audioMixDelta, outputLatencyS } from './audioMix';
 import { TrackLevels, hasLevelListeners, publishLevels } from './meterBus';
 
 /**
@@ -381,7 +381,8 @@ export class PlaybackEngine {
     document.removeEventListener('visibilitychange', this.onVisibility);
     if (this.hiddenTimer !== null) window.clearInterval(this.hiddenTimer);
     this.audioCtx?.removeEventListener('statechange', this.onAudioState);
-    this.stopAudio();
+    // No fade: the context is closed a few lines down, before a ramp could run.
+    this.stopAudio(true);
     for (const cursor of this.cursors.values()) cursor.dispose();
     this.cursors.clear();
     this.dropPrerolls();
@@ -501,6 +502,9 @@ export class PlaybackEngine {
         fromMs,
         startCtx,
         this.rate,
+        // Faded out when it is replaced or stopped, and over well before the
+        // 30 ms lead the next schedule is anchored with.
+        MIX_RELEASE_S,
       );
     }
     // Zeroed so the first extension of the new schedule is never rate-limited.
@@ -617,8 +621,8 @@ export class PlaybackEngine {
     }
   }
 
-  private stopAudio(): void {
-    this.mix?.stop();
+  private stopAudio(immediate = false): void {
+    this.mix?.stop(immediate);
     this.mix = null;
   }
 

@@ -100,6 +100,24 @@ interface Lane {
 const VOLUME_RAMP_TAU_S = 0.01;
 
 /**
+ * How long a live schedule takes to fade out when it is stopped, in seconds.
+ *
+ * Stopping a buffer source cuts its waveform wherever it happens to be, and a
+ * waveform cut away from zero is a click: on every pause, seek, loop wrap and
+ * shuttle change. A dozen milliseconds of ramp is long enough to be silent and
+ * short enough to be over before the schedule that replaces this one starts
+ * (the engine anchors it 30 ms ahead), so the two never overlap.
+ */
+export const MIX_RELEASE_S = 0.012;
+
+/**
+ * Slack added to the release before the nodes are disconnected, in ms. The
+ * ramp runs on the audio thread and the disconnect on a main-thread timer;
+ * the margin keeps a timer that fires a little early from cutting the tail.
+ */
+const RELEASE_TEARDOWN_SLACK_MS = 20;
+
+/**
  * How far behind the context clock the speakers are, in seconds. `outputLatency`
  * where the browser reports it, `baseLatency` as the floor otherwise, 0 where
  * neither exists or either reads as nonsense (some engines report 0 or NaN until
@@ -155,6 +173,12 @@ export class MixScheduler {
   /** `${clipId}@${segmentIndex}` for every segment already scheduled. */
   private placed = new Set<string>();
   private stopped = false;
+  /**
+   * One gain per external bus, between every lane and that bus, and only when
+   * the schedule was built with a release: the single place a fade-out catches
+   * everything the schedule sounds, effect tails included. See `stop`.
+   */
+  private outlets = new Map<AudioNode, GainNode>();
 
   constructor(
     private readonly ctx: BaseAudioContext,
@@ -165,6 +189,13 @@ export class MixScheduler {
     private readonly anchorCtxTime: number,
     /** Shuttle rate: timeline advances this much faster than context time. */
     private readonly rate = 1,
+    /**
+     * Fade-out applied by `stop`, in seconds. 0 (the default) stops dead and
+     * adds no node at all, which is what an offline render needs: the export's
+     * graph stays exactly the one it has always been, sample for sample. Only
+     * the live preview asks for a release.
+     */
+    private readonly releaseS = 0,
   ) {}
 
   /** Context time at which a timeline instant is heard. */
@@ -214,7 +245,8 @@ export class MixScheduler {
           : this.destination;
       // Resolved by the first clip that actually gets a chain, so a lane whose
       // audio has not been decoded yet leaves nothing hanging off the bus.
-      const dest = () => this.laneInput(track, bus, frame?.prefix ?? '');
+      const dest = () =>
+        this.laneInput(track, frame ? bus : this.outletFor(bus), frame?.prefix ?? '');
       for (const clip of track.clips) {
         if (clip.volume <= 0) continue;
         if (isCompClip(clip)) {
@@ -359,31 +391,90 @@ export class MixScheduler {
     }
   }
 
-  /** Stop and release every node this scheduler created. */
-  stop(): void {
+  /**
+   * Where the lanes of the root timeline connect: the external bus itself, or,
+   * for a schedule built with a release, a unity gain in front of it that
+   * `stop` can ramp down. Called when a lane's first chain is built, so a lane
+   * that never sounds leaves nothing hanging off the bus.
+   */
+  private outletFor(bus: AudioNode): AudioNode {
+    if (this.releaseS <= 0) return bus;
+    let outlet = this.outlets.get(bus);
+    if (!outlet) {
+      outlet = this.ctx.createGain();
+      outlet.connect(bus);
+      this.outlets.set(bus, outlet);
+    }
+    return outlet;
+  }
+
+  /**
+   * Stop and release every node this scheduler created.
+   *
+   * A schedule built with a release, on a context that is actually rendering,
+   * fades out first: the outlets ramp to silence, the sources are told to stop
+   * at the end of the ramp (on the audio clock, so no source outlives it
+   * whatever the main thread is doing), and the graph is disconnected on a
+   * timer just after. Everything else stops dead, as it always has: an offline
+   * render, and a context that is suspended or closed, where no ramp would
+   * run and nothing is sounding anyway. `immediate` forces that path for a
+   * caller about to close the context.
+   *
+   * Either way the scheduler lets go of its nodes before returning: the timer
+   * owns the detached graph alone, so nothing leaks if it fires after the
+   * context has been suspended or closed in between.
+   */
+  stop(immediate = false): void {
+    if (this.stopped) return;
     this.stopped = true;
-    for (const chain of this.chains.values()) {
+    const chains = [...this.chains.values()];
+    const lanes = [...this.lanes.values()];
+    const outlets = [...this.outlets.values()];
+    this.chains.clear();
+    this.lanes.clear();
+    this.outlets.clear();
+    this.placed.clear();
+
+    const fade =
+      !immediate && this.releaseS > 0 && outlets.length > 0 && contextState(this.ctx) === 'running';
+    const stopAt = fade ? this.ctx.currentTime + this.releaseS : undefined;
+    if (fade) {
+      for (const outlet of outlets) {
+        // Nothing else ever automates an outlet, so pinning its value at "now"
+        // is all the ramp needs to start from.
+        outlet.gain.setValueAtTime(1, this.ctx.currentTime);
+        outlet.gain.linearRampToValueAtTime(0, stopAt!);
+      }
+    }
+    for (const chain of chains) {
       for (const source of chain.sources) {
+        // Detached first: an `ended` event from the stop below must not touch
+        // a chain this scheduler no longer tracks.
+        source.onended = null;
         try {
-          source.stop();
+          source.stop(stopAt);
         } catch {
           // never started / already stopped
         }
-        source.onended = null;
-        source.disconnect();
       }
-      chain.sources.clear();
-      for (const node of chain.nodes) node.disconnect();
     }
-    this.chains.clear();
-    // The lanes outlive every clip chain that fed them, so they are torn down
-    // after: a track reverb left connected would keep ringing into a bus the
-    // next schedule reuses.
-    for (const lane of this.lanes.values()) {
-      for (const node of lane.nodes) node.disconnect();
-    }
-    this.lanes.clear();
-    this.placed.clear();
+
+    const teardown = (): void => {
+      for (const chain of chains) {
+        for (const source of chain.sources) disconnectQuietly(source);
+        chain.sources.clear();
+        for (const node of chain.nodes) disconnectQuietly(node);
+      }
+      // The lanes outlive every clip chain that fed them, so they are torn
+      // down after: a track reverb left connected would keep ringing into a
+      // bus the next schedule reuses.
+      for (const lane of lanes) {
+        for (const node of lane.nodes) disconnectQuietly(node);
+      }
+      for (const outlet of outlets) disconnectQuietly(outlet);
+    };
+    if (fade) setTimeout(teardown, this.releaseS * 1000 + RELEASE_TEARDOWN_SLACK_MS);
+    else teardown();
   }
 
   private extendClip(
@@ -552,6 +643,20 @@ export class MixScheduler {
     const chain: ClipChain = { input: gain, trim, volume: clip.volume, nodes, sources: new Set() };
     this.chains.set(clip.id, chain);
     return chain;
+  }
+}
+
+/** The context's state, or 'running' for a context (a test double) without one. */
+function contextState(ctx: BaseAudioContext): string {
+  return (ctx as { state?: string }).state ?? 'running';
+}
+
+/** Disconnect a node whose context may have been closed since it was built. */
+function disconnectQuietly(node: AudioNode): void {
+  try {
+    node.disconnect();
+  } catch {
+    // Already released with its context.
   }
 }
 
