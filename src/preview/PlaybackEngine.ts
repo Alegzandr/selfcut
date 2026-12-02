@@ -54,6 +54,18 @@ function ensureProjectFonts(project: Project): void {
 const PREVIEW_PAUSE_SETTLE_MS = 140;
 
 /**
+ * Step of the paused render scale between the playback rung and full size.
+ *
+ * The paused still is composited at the size the monitor shows it, and that
+ * size moves a pixel at a time while a panel is dragged or the camera zooms.
+ * Following it exactly would reallocate the canvas and every scratch surface
+ * behind it on each of those pixels; rounded UP to an eighth it is reallocated
+ * at most a handful of times across the whole range, and is never smaller
+ * than what is on screen.
+ */
+const PAUSED_SCALE_STEP = 1 / 8;
+
+/**
  * Shortest gap between two scope updates while playing (20 Hz).
  *
  * Each update is a snapshot of the frame and an analysis of it in the scopes
@@ -286,6 +298,14 @@ export class PlaybackEngine {
    */
   private playFrame = -1;
 
+  /**
+   * Layout width of the monitor canvas in CSS px, before the camera's zoom
+   * (a CSS transform, which a ResizeObserver does not see). Kept by the
+   * observer so the tick never has to ask the layout for it.
+   */
+  private cssWidth = 0;
+  private resizeObserver: ResizeObserver | null = null;
+
   /** Render scale the last painted frame used - a rung change alone forces a repaint. */
   private lastRenderScale = 0;
 
@@ -375,6 +395,18 @@ export class PlaybackEngine {
     this.unsubscribeRenderPreview = subscribeRenderPreview(() => {
       this.videoDirty = true;
     });
+    // One layout read here, so the very first paused frame is already sized
+    // for the panel; the observer keeps it current from then on.
+    this.cssWidth = canvas.clientWidth;
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const width = entries[entries.length - 1]?.contentRect.width;
+        // No dirty flag needed: a width that moves the paused scale changes
+        // `renderScale`, and the tick repaints on that alone.
+        if (width !== undefined) this.cssWidth = width;
+      });
+      this.resizeObserver.observe(canvas);
+    }
     this.raf = requestAnimationFrame(this.tick);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.onVisibility();
@@ -385,6 +417,7 @@ export class PlaybackEngine {
     this.unsubscribeFonts?.();
     this.unsubscribeRenderPreview?.();
     cancelAnimationFrame(this.raf);
+    this.resizeObserver?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
     if (this.hiddenTimer !== null) window.clearInterval(this.hiddenTimer);
     this.audioCtx?.removeEventListener('statechange', this.onAudioState);
@@ -633,6 +666,33 @@ export class PlaybackEngine {
     this.mix = null;
   }
 
+  /**
+   * The scale a settled, paused frame is composited at: full output size, or
+   * as much of it as the monitor can actually show.
+   *
+   * "Paused resolution = full" used to mean the export's size whatever the
+   * panel's: a 1920x1080 composite, with every scratch canvas behind it at
+   * that size too, for a picture drawn a few hundred CSS pixels wide. What is
+   * on screen is the canvas's layout width times the device pixel ratio times
+   * the camera zoom, and a backing store larger than that is resolution the
+   * browser throws away when it scales the canvas down. Never below the
+   * playback rung, so pausing can only ever sharpen the picture; and zooming
+   * in, a larger panel or a denser screen raise it again, up to full size,
+   * through the repaint a changed `renderScale` already forces.
+   */
+  private pausedScale(state: EditorState, rung: number): number {
+    if (rung >= 1) return 1;
+    const outputWidth = outputDimensions(state.project.aspectRatio).width;
+    const shown = this.cssWidth * (window.devicePixelRatio || 1) * state.previewView.zoom;
+    // The epsilon keeps a width that lands exactly on a step from being pushed
+    // to the next one by the division's rounding.
+    const steps = Math.ceil(shown / outputWidth / PAUSED_SCALE_STEP - 1e-6);
+    const needed = steps * PAUSED_SCALE_STEP;
+    // A canvas that is not laid out (width 0) or a nonsense reading falls back
+    // to the rung: there is nothing on screen to be sharp for.
+    return Math.min(1, Math.max(rung, Number.isFinite(needed) ? needed : rung));
+  }
+
   private playbackTimeMs(state: EditorState): number {
     if (this.wasPlaying && this.audioCtx) {
       // `currentTime` is what the context has rendered, not what has reached the
@@ -861,7 +921,8 @@ export class PlaybackEngine {
     // that still can't keep up is absorbed by frame dropping (audio is the
     // clock), so the picture never changes sharpness mid-playback. The paused
     // still refines to full resolution once the playhead settles (draft while
-    // scrubbing, sharp when it stops) - the Premiere "Paused Resolution = Full".
+    // scrubbing, sharp when it stops) - the Premiere "Paused Resolution = Full",
+    // with "full" capped at what the monitor can show (see `pausedScale`).
     // The scopes panel just opened (or was hidden): a paused preview draws once
     // and then idles, so force one repaint on the transition so the scope
     // populates immediately from the current still instead of staying empty.
@@ -876,7 +937,9 @@ export class PlaybackEngine {
     const rung = PREVIEW_RESOLUTION_SCALE[state.previewResolution];
     const now = performance.now();
     const renderScale =
-      !this.wasPlaying && now - this.lastFrameChangeAt > PREVIEW_PAUSE_SETTLE_MS ? 1 : rung;
+      !this.wasPlaying && now - this.lastFrameChangeAt > PREVIEW_PAUSE_SETTLE_MS
+        ? this.pausedScale(state, rung)
+        : rung;
 
     this.schedulePrerolls(state, t, now);
 
