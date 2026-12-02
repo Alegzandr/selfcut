@@ -139,8 +139,9 @@ imports `src/main.tsx`. Deliberately not an Astro island - the app mounts its
 own React root - which is why that page installs Vite's React Fast Refresh
 preamble by hand in dev.
 
-Astro's own build steps live in `integrations/`: the ffmpeg core copy, the
-COOP/COEP dev headers, and the sitemap.
+Astro's own build steps live in `integrations/`: the ffmpeg core and
+onnxruntime copies, the COOP/COEP dev headers, the sitemap, and the offline
+cache manifest.
 
 ## Two strictly separate pipelines
 
@@ -214,7 +215,7 @@ src/
   model/      pure timeline/clip math: animation, curves, chroma key, masks, redaction
   media/      mediabunny wrappers: probing, thumbnails, decode caches, ffmpeg jobs,
               embedded subtitles, Whisper captions, motion tracking
-  preview/    real-time compositor, decode worker, WebGL colour pass, scopes, Web Audio graph
+  preview/    real-time compositor, decode worker, WebGL colour pass, scopes worker, Web Audio graph
   export/     export worker, segment workers, presets, stall guard, main-thread orchestrator
   effects/    effect catalogue, `.sfx` presets, `.cube` LUT parsing
   timeline/   timeline UI (ruler, markers, tracks, clips, keyframe lanes, snapping, playhead)
@@ -380,6 +381,13 @@ to `main` and publishes `dist/` to GitHub Pages, served at
   editor, and isolation only takes effect from the next navigation - so
   registration is silent and never forces a reload. Dev serves the same headers
   from the Astro server instead (`integrations/crossOriginIsolation.ts`).
+- The same worker keeps an **offline copy of the editor**: the document
+  network-first, the hashed `/assets/` cache-first, and the unhashed runtimes
+  (ffmpeg cores, onnxruntime, fonts) in a bucket named after a hash of their
+  contents. `integrations/offlineCache.ts` writes the precache list and the
+  asset manifest into the built worker, which is also what makes each deploy
+  install a new one and prune the last one's chunks. Covered by
+  `npm run test:e2e:prod`.
 - The CSP ships as a meta tag, for the same reason. Astro composes it from
   `security.csp` in `astro.config.ts`, hashing every script it inlines - which
   is how the landing's language script stays allowed without opening

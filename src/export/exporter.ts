@@ -4,11 +4,18 @@ import { AUDIO_SAMPLE_RATE } from '../app/config';
 import { t } from '../i18n';
 import { audioKey, getAudioRange } from '../media/mediaCache';
 import { AudioSegment, segmentIndexes } from '../media/audioSegments';
-import { decodeImageFile } from '../media/stillImage';
+import { decodeImageFile, needsDomRasterization } from '../media/stillImage';
 import { flattenAudibleClips, scheduleProjectAudio } from '../preview/audioMix';
 import { firstUncloneable } from '../lib/cloneable';
 import {
-  discardExportScratch, openExportScratch, readExportScratch, sweepExportScratch } from '../lib/opfs';
+  discardExportScratch,
+  openExportScratch,
+  readExportScratch,
+  scratchRoom,
+  scratchShortfall,
+  sweepExportScratch,
+} from '../lib/opfs';
+import { formatBytes } from '../lib/bytes';
 import { flushProjectSave } from '../lib/persistence';
 import { ExportPreset, exportFileName, resolveMp4Preset } from './presets';
 import { MasterChain } from './masterChain';
@@ -183,6 +190,7 @@ const ERROR_KEYS = {
   // the value the browser refused, which is the only part worth reporting.
   cannotClone: 'errors.export.cannotClone',
   audioMixFailed: 'errors.export.audioMixFailed',
+  storageFull: 'errors.export.storageFull',
 } as const satisfies Record<ExportErrorCode, string>;
 
 /**
@@ -314,6 +322,22 @@ export function startExport(
         releaseScratch = opened.release;
         scratchName = opened.name;
         sink = { kind: 'scratch', name: opened.name };
+        // Asked once the scratch file is open, because opening it is what
+        // sweeps the previous exports' files out of the same quota. A render
+        // that cannot fit is refused here, with the two figures, rather than
+        // left to die on a write an hour in.
+        const shortfall = scratchShortfall(
+          estimatedOutputBytes(preset, durationMs),
+          await scratchRoom(),
+        );
+        if (shortfall) {
+          throw new Error(
+            t('errors.export.storageTooSmall', {
+              needed: formatBytes(shortfall.needed),
+              available: formatBytes(shortfall.available),
+            }),
+          );
+        }
       } else if (estimatedOutputBytes(preset, durationMs) > MAX_IN_MEMORY_EXPORT_BYTES) {
         // Neither a picked file nor scratch space: the only path left builds the
         // whole file in RAM, and this one would not fit.
@@ -357,11 +381,12 @@ export function startExport(
         ? resolveMp4Preset(preset, project, assets, { forceMaxFps: options?.forceMaxFps })
         : preset;
 
-    // Only the video path needs source files and rasterized stills; an mp3
-    // export renders entirely from the already-mixed audio, so gathering (and
-    // GPU-decoding every still) for it is pure waste.
+    // Only the video path needs source files and stills; an mp3 export renders
+    // entirely from the already-mixed audio, so gathering them for it is pure
+    // waste.
     const files: Record<string, File> = {};
     const stills: Record<string, ImageBitmap> = {};
+    const rasterStills: string[] = [];
     if (resolvedPreset.kind === 'mp4') {
       try {
         // Every clip in the project, compositions included: a source used only
@@ -379,10 +404,21 @@ export function startExport(
         for (const asset of sources) {
           if (canceled) throw new Error(t('errors.export.canceled'));
           files[asset.id] = asset.file;
-          // Stills are rasterized here (SVG needs the DOM, unavailable in the
-          // worker) and transferred as bitmaps. A still that fails to decode is
+          if (asset.kind !== 'image') continue;
+          // A raster still is NOT decoded here. Its file is already in the
+          // request and crosses to every worker by reference, so the worker
+          // that draws it decodes it, when a frame first shows it. Decoded
+          // here it was ~48 MB per 12 MP photo, held for the whole render,
+          // copied into every worker and copied again at every slice - and
+          // WebKit refuses to make that copy at all.
+          if (!needsDomRasterization(asset.file)) {
+            rasterStills.push(asset.id);
+            continue;
+          }
+          // An SVG is rasterized here (it needs the DOM, unavailable in the
+          // worker) and handed over as a bitmap. One that fails to decode is
           // skipped: its clips render nothing rather than killing the export.
-          if (asset.kind === 'image' && !(asset.id in stills)) {
+          if (!(asset.id in stills)) {
             try {
               stills[asset.id] = await decodeImageFile(asset.file);
             } catch {
@@ -405,9 +441,8 @@ export function startExport(
      *
      * `stills` are CLONED rather than transferred: a transfer detaches the
      * bitmaps here, and the serial retry below needs to hand them over a second
-     * time. There are at most a handful of them and they are the only thing in
-     * the request that is not already shared, so the copy is cheaper than the
-     * bookkeeping that would avoid it.
+     * time. Only rasterized SVGs are in there (photos travel as their files),
+     * so the copy is cheaper than the bookkeeping that would avoid it.
      */
     const runWorker = (
       attempt: ExportAttempt,
@@ -418,6 +453,7 @@ export function startExport(
         project,
         files,
         stills,
+        rasterStills,
         preset: resolvedPreset,
         startMs,
         durationMs,

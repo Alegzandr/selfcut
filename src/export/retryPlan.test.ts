@@ -86,6 +86,15 @@ describe('nextAttempt', () => {
   });
 });
 
+describe('a full destination', () => {
+  it('is never retried, on any terms', () => {
+    expect(nextAttempt(FIRST, 'storageFull')).toBeNull();
+    expect(
+      nextAttempt({ noParallel: true, preferSoftware: false, bufferOutput: false }, 'storageFull'),
+    ).toBeNull();
+  });
+});
+
 describe('retryReason', () => {
   it('names the encoder the render is falling back to', () => {
     expect(

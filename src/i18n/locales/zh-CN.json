@@ -651,6 +651,8 @@
   "errors.export.encoderStalled": "视频编码器没有响应，硬件和软件方式都试过了。请换一个分辨率更低的预设，或重新加载页面再导出一次。",
   "errors.export.audioMixFailed": "无法渲染音轨，因此已停止导出，而不是保存一个缺少音频的文件。请重新导出。",
   "errors.export.cannotClone": "此浏览器没能把渲染的一部分（{{field}}）复制给导出工作线程，几种退路也都没用。请重新加载页面再导出一次；如果一直这样，请附上这个名称反馈。",
+  "errors.export.storageFull": "导出还没完成，存储空间就用完了。请腾出一些磁盘空间，或者挑一个更轻的预设、更短的区间，然后重新导出。",
+  "errors.export.storageTooSmall": "存储空间不够完成这次导出：大约需要 {{needed}}，而此浏览器留给本站的空间只剩 {{available}}。请腾出一些磁盘空间，或者挑一个更轻的预设、更短的区间。",
   "errors.export.disconnectedSources": "有些源文件已断开：{{names}}。请先重新连接再导出。",
   "export.close": "关闭",
   "mobile.settings": "设置",

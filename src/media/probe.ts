@@ -108,6 +108,11 @@ export interface ProbeOptions {
    * file). Absent everywhere else: probing a readable file is a handful of reads.
    */
   onRemuxProgress?: (progress: FFmpegProgress) => void;
+  /**
+   * Stops a remux in progress; the probe then rejects with FFmpegCanceled.
+   * Only the remux listens: everything else a probe does is over in a few reads.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -126,7 +131,7 @@ export interface ProbeOptions {
 export async function probeFile(
   file: File,
   reuseId?: string,
-  { onRemuxProgress }: ProbeOptions = {},
+  { onRemuxProgress, signal }: ProbeOptions = {},
 ): Promise<ProbeResult> {
   // Still images have no decoder pipeline: rasterize once, no mediabunny input.
   if (isImageFile(file)) return { asset: await probeImageFile(file, reuseId) };
@@ -148,7 +153,7 @@ export async function probeFile(
     // reads it back without paying for the remux again.
     let remuxed: File | null;
     try {
-      remuxed = await remuxUnreadableContainer(file, { onProgress: onRemuxProgress });
+      remuxed = await remuxUnreadableContainer(file, { onProgress: onRemuxProgress, signal });
     } catch (err) {
       // The converter itself never came up - a different failure from an unusable
       // file, and one the user can sometimes act on (offline, or a page that is

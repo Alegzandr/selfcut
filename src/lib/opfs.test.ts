@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SCRATCH_GRACE_MS, scratchToSweep } from './opfs';
+import { SCRATCH_GRACE_MS, scratchShortfall, scratchToSweep } from './opfs';
 
 describe('scratchToSweep', () => {
   const now = 10 * SCRATCH_GRACE_MS;
@@ -26,5 +26,29 @@ describe('scratchToSweep', () => {
   it('reclaims the previous file once the new export is the one kept', () => {
     const entries = [old('last.mp4'), { name: 'new.mp4', lastModified: now }];
     expect(scratchToSweep(entries, now, new Set(), { keep: ['new.mp4'] })).toEqual(['last.mp4']);
+  });
+});
+
+describe('scratchShortfall', () => {
+  const MB = 1024 * 1024;
+
+  it('lets a render through when the browser will not say how much room there is', () => {
+    expect(scratchShortfall(50_000 * MB, null)).toBeNull();
+  });
+
+  it('lets a render through when it fits with its margin', () => {
+    expect(scratchShortfall(100 * MB, 200 * MB)).toBeNull();
+  });
+
+  it('refuses one that does not, and reports both figures', () => {
+    const shortfall = scratchShortfall(1000 * MB, 900 * MB);
+    expect(shortfall).not.toBeNull();
+    expect(shortfall!.available).toBe(900 * MB);
+    expect(shortfall!.needed).toBeGreaterThan(1000 * MB);
+  });
+
+  it('asks for a margin over the estimate, which an encoder only roughly holds', () => {
+    // Exactly the estimate is not enough room.
+    expect(scratchShortfall(1000 * MB, 1000 * MB)).not.toBeNull();
   });
 });

@@ -651,6 +651,8 @@
   "errors.export.encoderStalled": "The video encoder stopped responding, on hardware and in software alike. Try a lower-resolution preset, or reload the page and export again.",
   "errors.export.audioMixFailed": "The soundtrack could not be rendered, so the export was stopped rather than saved with missing audio. Try exporting again.",
   "errors.export.cannotClone": "This browser would not copy part of the render to the export worker ({{field}}), and the fallbacks did not help either. Reload the page and export again; if it keeps happening, report it with that name.",
+  "errors.export.storageFull": "The export ran out of storage space before it finished. Free up some disk space, or pick a lighter preset or a shorter region, then export again.",
+  "errors.export.storageTooSmall": "Not enough storage space for this export: it needs about {{needed}} and this browser has {{available}} left for the site. Free up some disk space, or pick a lighter preset or a shorter region.",
   "errors.export.disconnectedSources": "Some source files are disconnected: {{names}}. Reconnect them before exporting.",
   "export.close": "Close",
   "mobile.settings": "Settings",

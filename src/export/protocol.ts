@@ -87,10 +87,18 @@ export interface ExportRequest {
   /** assetId → File, for every asset referenced by the project. */
   files: Record<string, File>;
   /**
-   * assetId → rasterized bitmap, for every still-image asset on the timeline.
-   * Rasterized on the main thread (SVG needs the DOM) and transferred.
+   * assetId → rasterized bitmap, for the stills only the main thread can
+   * rasterize (SVG needs the DOM). Cloned into the worker. Nearly always empty:
+   * a photo travels as its `File`, see `rasterStills`.
    */
   stills: Record<string, ImageBitmap>;
+  /**
+   * Ids of the raster still-image assets on the timeline. Their files are in
+   * `files` and the worker that draws a still decodes it itself, when a frame
+   * first shows it: a `File` crosses to every worker by reference, where a
+   * decoded 12 MP photo is ~48 MB copied per worker and again per slice.
+   */
+  rasterStills: string[];
   preset: ExportPreset;
   /** First timeline ms to render (loop region in point, 0 for the whole project). */
   startMs: number;
@@ -168,7 +176,14 @@ export type ExportErrorCode =
    * accepts, which differs between them - so it is retried on terms that ask it
    * to copy less (see `retryPlan`).
    */
-  | 'cannotClone';
+  | 'cannotClone'
+  /**
+   * The destination ran out of room partway through: the disk behind a picked
+   * file, or the origin's storage quota behind the scratch file. Never retried
+   * (the same bytes would hit the same wall), so it is told to the user as what
+   * it is instead of as a crash with the browser's own sentence.
+   */
+  | 'storageFull';
 
 export type WorkerReply =
   | { type: 'progress'; value: number }

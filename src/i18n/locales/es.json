@@ -651,6 +651,8 @@
   "errors.export.encoderStalled": "El codificador de vídeo dejó de responder, tanto por hardware como por software. Prueba un ajuste de menor resolución, o recarga la página y vuelve a exportar.",
   "errors.export.audioMixFailed": "No se pudo renderizar la banda sonora, así que la exportación se detuvo en lugar de guardarse con audio incompleto. Vuelve a exportar.",
   "errors.export.cannotClone": "Este navegador se negó a copiar parte del render al trabajador de exportación ({{field}}), y las alternativas tampoco sirvieron. Recarga la página y vuelve a exportar; si sigue pasando, repórtalo con ese nombre.",
+  "errors.export.storageFull": "La exportación se quedó sin espacio de almacenamiento antes de terminar. Libera espacio en disco, o elige un ajuste más ligero o una región más corta, y vuelve a exportar.",
+  "errors.export.storageTooSmall": "No hay suficiente espacio de almacenamiento para esta exportación: necesita unos {{needed}} y a este navegador solo le quedan {{available}} para el sitio. Libera espacio en disco, o elige un ajuste más ligero o una región más corta.",
   "errors.export.disconnectedSources": "Algunos archivos de origen están desconectados: {{names}}. Vuelve a conectarlos antes de exportar.",
   "export.close": "Cerrar",
   "mobile.settings": "Ajustes",

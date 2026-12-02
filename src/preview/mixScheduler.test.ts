@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Clip, Project, Track } from '../types';
 import { SEGMENT_MS, type AudioSegment } from '../media/audioSegments';
-import { MixScheduler, type SegmentLookup } from './audioMix';
+import { MIX_RELEASE_S, MixScheduler, type SegmentLookup } from './audioMix';
 
 /**
  * Audio is decoded in 30 s pieces, so a clip is played by a row of buffer
@@ -59,14 +59,19 @@ class FakeSource extends FakeNode {
   readonly playbackRate = { value: 1 };
   started: { when: number; offset: number; duration: number } | null = null;
   onended: (() => void) | null = null;
+  /** `null` until stopped; `undefined` once stopped with no time given. */
+  stoppedAt: number | undefined | null = null;
   start(when: number, offset: number, duration: number): void {
     this.started = { when, offset, duration };
   }
-  stop(): void {}
+  stop(when?: number): void {
+    this.stoppedAt = when;
+  }
 }
 
 class FakeCtx {
   currentTime = 0;
+  state = 'running';
   readonly gains: FakeGain[] = [];
   readonly sources: FakeSource[] = [];
   createGain(): FakeGain {
@@ -128,7 +133,13 @@ function project(clips: Clip[], over: Partial<Track> = {}): Project {
 }
 
 /** Scheduler anchored so timeline `anchorMs` is heard at context time 0. */
-function scheduler(ctx: FakeCtx, lookup: SegmentLookup, anchorMs = 0, rate = 1): MixScheduler {
+function scheduler(
+  ctx: FakeCtx,
+  lookup: SegmentLookup,
+  anchorMs = 0,
+  rate = 1,
+  releaseS = 0,
+): MixScheduler {
   return new MixScheduler(
     ctx as unknown as BaseAudioContext,
     new FakeNode() as unknown as AudioNode,
@@ -136,6 +147,7 @@ function scheduler(ctx: FakeCtx, lookup: SegmentLookup, anchorMs = 0, rate = 1):
     anchorMs,
     0,
     rate,
+    releaseS,
   );
 }
 
@@ -329,9 +341,91 @@ describe('MixScheduler', () => {
     expect(ctx.sources).toHaveLength(2);
     for (const source of ctx.sources) expect(source.disconnected).toBe(1);
     for (const gain of ctx.gains) expect(gain.disconnected).toBe(1);
+    // No release was asked for (the export's case): the sources stop dead, with
+    // no stop time, and nothing was added to the graph to fade them with.
+    for (const source of ctx.sources) expect(source.stoppedAt).toBeUndefined();
+    expect(ctx.gains).toHaveLength(3);
     // And a scheduler that has been stopped stays stopped.
     mix.extend(project([clip()]), 0, 10_000);
     expect(ctx.sources).toHaveLength(2);
+  });
+
+  describe('with a release (the live preview)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** The outlet is the one gain wired straight to the external bus. */
+    function playing(ctx: FakeCtx): { mix: MixScheduler; outlet: FakeGain } {
+      const mix = scheduler(ctx, lookupOf(segment(0), segment(1)), 0, 1, MIX_RELEASE_S);
+      mix.extend(project([clip({ sourceOutMs: 40_000 })]), 0, 60_000);
+      // Envelope, trim, lane fader, and the outlet in front of the bus.
+      expect(ctx.gains).toHaveLength(4);
+      const outlet = ctx.gains.find((g) => g.outputs.length === 1 && !(g.outputs[0] instanceof FakeGain))!;
+      return { mix, outlet };
+    }
+
+    it('fades out, stops the sources at the end of the ramp, then releases the nodes', () => {
+      vi.useFakeTimers();
+      const ctx = new FakeCtx();
+      const { mix, outlet } = playing(ctx);
+      ctx.currentTime = 2;
+      mix.stop();
+
+      // A ramp to silence on the outlet, and every source told to stop when it
+      // ends: on the audio clock, not on the timer.
+      expect(outlet.gain.events).toEqual([
+        ['set', 1, 2],
+        ['ramp', 0, 2 + MIX_RELEASE_S],
+      ]);
+      for (const source of ctx.sources) {
+        expect(source.stoppedAt).toBe(2 + MIX_RELEASE_S);
+        expect(source.onended).toBeNull();
+      }
+      // Still connected while the ramp runs: disconnecting now would be the
+      // very click the ramp is there to avoid.
+      for (const node of [...ctx.sources, ...ctx.gains]) expect(node.disconnected).toBe(0);
+
+      vi.runAllTimers();
+      for (const node of [...ctx.sources, ...ctx.gains]) expect(node.disconnected).toBe(1);
+      // Stopped from the first call, not from the teardown.
+      mix.extend(project([clip()]), 0, 10_000);
+      expect(ctx.sources).toHaveLength(2);
+    });
+
+    it('stops dead on a context that is not rendering, or when asked to', () => {
+      for (const arrange of [
+        (ctx: FakeCtx) => {
+          ctx.state = 'suspended';
+          return false;
+        },
+        () => true,
+      ]) {
+        const ctx = new FakeCtx();
+        const { mix, outlet } = playing(ctx);
+        mix.stop(arrange(ctx));
+        // No ramp would ever run, so nothing waits on one.
+        expect(outlet.gain.events).toEqual([]);
+        for (const source of ctx.sources) expect(source.stoppedAt).toBeUndefined();
+        for (const node of [...ctx.sources, ...ctx.gains]) expect(node.disconnected).toBe(1);
+      }
+    });
+
+    it('releases the nodes even if the context was closed during the fade', () => {
+      vi.useFakeTimers();
+      const ctx = new FakeCtx();
+      const { mix } = playing(ctx);
+      mix.stop();
+      ctx.state = 'closed';
+      for (const gain of ctx.gains) {
+        gain.disconnect = () => {
+          gain.disconnected++;
+          throw new Error('closed');
+        };
+      }
+      expect(() => vi.runAllTimers()).not.toThrow();
+      for (const node of [...ctx.sources, ...ctx.gains]) expect(node.disconnected).toBe(1);
+    });
   });
 
   it('respects the trim, the track and the clip volume', () => {

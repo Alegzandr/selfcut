@@ -34,6 +34,7 @@ import type { SegmentReply, SegmentRequest } from './segmentProtocol';
 const worker = self as unknown as {
   postMessage(message: SegmentReply, options?: StructuredSerializeOptions): void;
   onmessage: ((e: MessageEvent<SegmentRequest>) => void) | null;
+  onmessageerror: ((e: MessageEvent) => void) | null;
 };
 
 /**
@@ -45,21 +46,48 @@ const ENCODE_QUEUE_DEPTH = 1;
 /** Frames between progress reports: often enough to be smooth, rare enough to be free. */
 const PROGRESS_EVERY = 15;
 
+/** The slice being rendered, or null between slices. */
+let current: number | null = null;
+
+function reportFailure(index: number, err: unknown): void {
+  worker.postMessage({
+    type: 'segmentFailed',
+    index,
+    detail: err instanceof Error ? err.message : String(err),
+    // The lead reads this rather than the message: a stalled encoder is the
+    // one failure worth re-running the whole render for, on the software
+    // encoder, and it must not be mistaken for a slice that went wrong.
+    ...(err instanceof StalledError ? { stalled: true } : {}),
+  });
+}
+
 worker.onmessage = (e) => {
   const req = e.data;
   if (req.type !== 'segment') return;
-  void render(req).catch((err) => {
-    worker.postMessage({
-      type: 'segmentFailed',
-      index: req.index,
-      detail: err instanceof Error ? err.message : String(err),
-      // The lead reads this rather than the message: a stalled encoder is the
-      // one failure worth re-running the whole render for, on the software
-      // encoder, and it must not be mistaken for a slice that went wrong.
-      ...(err instanceof StalledError ? { stalled: true } : {}),
+  current = req.index;
+  void render(req)
+    .catch((err) => reportFailure(req.index, err))
+    .finally(() => {
+      if (current === req.index) current = null;
     });
-  });
 };
+
+// A request that arrives but cannot be deserialized never reaches `onmessage`,
+// so without this the slice is simply never rendered and the lead finds out
+// from its silence watchdog, minutes later, as a stalled encoder it is not.
+worker.onmessageerror = () => {
+  reportFailure(current ?? -1, new Error('the segment request could not be read'));
+};
+
+// A rejection nothing awaited does not fire the lead's `onerror` the way a
+// thrown exception does: the slice would just stop, and again only the silence
+// watchdog would notice. Reported only while a slice is being rendered: between
+// slices the only promises left are teardowns that were abandoned on purpose,
+// and one of those failing late must not fail a render that is going fine.
+self.addEventListener('unhandledrejection', (event) => {
+  if (current === null) return;
+  reportFailure(current, (event as PromiseRejectionEvent).reason);
+});
 
 async function render(req: SegmentRequest): Promise<void> {
   // A worker renders several slices over a render; each snapshot must describe
@@ -70,6 +98,7 @@ async function render(req: SegmentRequest): Promise<void> {
     project: req.project,
     files: req.files,
     stills: req.stills,
+    rasterStills: req.rasterStills,
     width: req.width,
     height: req.height,
     fps: req.fps,

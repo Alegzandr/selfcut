@@ -36,6 +36,49 @@ async function scratchDir(): Promise<FileSystemDirectoryHandle | null> {
 }
 
 /**
+ * How much more the origin may store, or null when the browser will not say.
+ *
+ * `estimate()` is deliberately vague (browsers round it, and pad it against
+ * fingerprinting), so this is good for refusing a render that is clearly too
+ * large and for nothing finer than that.
+ */
+export async function scratchRoom(): Promise<number | null> {
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (!estimate || typeof estimate.quota !== 'number') return null;
+    return Math.max(0, estimate.quota - (estimate.usage ?? 0));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Slack asked for on top of the estimated output: a tenth, because the
+ * estimate comes from target bitrates an encoder only approximately holds,
+ * plus a fixed part for the container's own overhead on a short render.
+ */
+const SCRATCH_MARGIN_RATIO = 0.1;
+const SCRATCH_MARGIN_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The two figures to show when a render of `estimatedBytes` cannot fit in
+ * `room` bytes of scratch storage, or null when it fits. Pure, so the rule can
+ * be tested without a file system.
+ *
+ * An unknown `room` never refuses: the estimate API is missing or denied on
+ * browsers whose scratch storage works fine, and the write itself still
+ * reports a full disk as what it is (`storageFull`).
+ */
+export function scratchShortfall(
+  estimatedBytes: number,
+  room: number | null,
+): { needed: number; available: number } | null {
+  if (room === null) return null;
+  const needed = Math.ceil(estimatedBytes * (1 + SCRATCH_MARGIN_RATIO)) + SCRATCH_MARGIN_BYTES;
+  return needed > room ? { needed, available: room } : null;
+}
+
+/**
  * How long a scratch file is left alone after it was last written.
  *
  * The finished file is what the download reads from, and nothing tells the page

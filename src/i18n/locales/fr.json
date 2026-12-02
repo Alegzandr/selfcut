@@ -651,6 +651,8 @@
   "errors.export.encoderStalled": "L'encodeur vidéo ne répond plus, en matériel comme en logiciel. Essayez un préréglage de résolution inférieure, ou rechargez la page avant de réexporter.",
   "errors.export.audioMixFailed": "La bande son n'a pas pu être rendue : l'export a été arrêté plutôt qu'enregistré avec un son incomplet. Réessayez l'export.",
   "errors.export.cannotClone": "Ce navigateur a refusé de copier une partie du rendu vers le worker d'export ({{field}}), et les solutions de repli n'ont rien changé. Rechargez la page et réexportez ; si cela persiste, signalez-le avec ce nom.",
+  "errors.export.storageFull": "L'export a manqué d'espace de stockage avant la fin. Libérez de l'espace disque, ou choisissez un préréglage plus léger ou une région plus courte, puis relancez l'export.",
+  "errors.export.storageTooSmall": "Espace de stockage insuffisant pour cet export : il lui faut environ {{needed}} et ce navigateur n'a plus que {{available}} pour le site. Libérez de l'espace disque, ou choisissez un préréglage plus léger ou une région plus courte.",
   "errors.export.disconnectedSources": "Des fichiers sources sont déconnectés : {{names}}. Reconnectez-les avant d'exporter.",
   "export.close": "Fermer",
   "mobile.settings": "Réglages",

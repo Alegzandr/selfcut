@@ -6,6 +6,7 @@ import {
   toOwnedBuffer,
   type FFmpegProgress,
 } from './ffmpeg';
+import { TranscodedPcm, parseWavPcm16 } from './pcmTrack';
 
 /**
  * On-demand audio conversion for tracks WebCodecs cannot decode (E-AC-3, AC-3,
@@ -13,10 +14,11 @@ import {
  * mounting the file, cancellation) belongs to the shared ffmpeg runtime; what is
  * here is only the audio-specific part.
  *
- * The session output is plain PCM in a WAV container, which the browser decodes
- * natively. Going through a lossy codec would save memory but degrade sound the
- * user is trying to recover, and the decoded AudioBuffer costs the same either
- * way (see the full-buffer limitation in mediaCache).
+ * The session output is plain 16-bit PCM in a WAV container. Going through a
+ * lossy codec would save memory but degrade sound the user is trying to
+ * recover. The WAV is NOT decoded here: its samples are already what the mix
+ * needs, so the bytes are handed on as they are (see `TranscodedPcm`) and the
+ * whole-track float buffer `decodeAudioData` would build never exists.
  *
  * A second, compressed output rides on the same exec for the on-disk cache
  * alone - see TranscodeResult for why that one is allowed to be lossy.
@@ -28,7 +30,12 @@ export interface TranscodeOptions {
 }
 
 export interface TranscodeResult {
-  /** The track, decoded and ready for the mix bus. */
+  /**
+   * The track, ready for the mix bus. Typed as the AudioBuffer it has always
+   * been for the code that publishes it; in practice a `TranscodedPcm` over the
+   * converter's bytes, and a real AudioBuffer only if those bytes were not the
+   * plain WAV expected.
+   */
   buffer: AudioBuffer;
   /**
    * The same audio as AAC in MP4, for the on-disk cache, or null when the core
@@ -66,6 +73,15 @@ const CACHE_EXT = 'm4a';
  */
 let compressionUnavailable = false;
 
+/**
+ * Rate of the session PCM. The mix bus runs at 48 kHz and `decodeAudioData`,
+ * which this output used to go through, resampled to it; asking ffmpeg for it
+ * keeps what the cache receives exactly as it was, whatever the source rate
+ * (a 96 or 192 kHz DTS-HD track would otherwise cost two to four times the
+ * memory for nothing the mix can use). A no-op on the usual 48 kHz rip.
+ */
+const SESSION_SAMPLE_RATE = 48000;
+
 /** Arguments common to both outputs: one track, downmixed, nothing else. */
 function selectTrack(audioTrackIndex: number): string[] {
   return [
@@ -84,7 +100,7 @@ function selectTrack(audioTrackIndex: number): string[] {
 }
 
 /**
- * Decode one undecodable audio track into an AudioBuffer.
+ * Convert one undecodable audio track into PCM the mix can read.
  *
  * `audioTrackIndex` is the track's position among the file's audio tracks,
  * which is exactly what ffmpeg's `0:a:<n>` stream specifier selects, so the
@@ -101,7 +117,7 @@ export async function transcodeAudioTrack(
   const wav = `out-${audioTrackIndex}.wav`;
   const cached = `out-${audioTrackIndex}.${CACHE_EXT}`;
   const select = selectTrack(audioTrackIndex);
-  const pcmArgs = ['-c:a', 'pcm_s16le', '-f', 'wav', wav];
+  const pcmArgs = ['-ar', String(SESSION_SAMPLE_RATE), '-c:a', 'pcm_s16le', '-f', 'wav', wav];
   // Both outputs on ONE exec. ffmpeg reads the container end to end whatever it
   // is asked for, so writing the cached copy in a second job would double the
   // cost of the whole operation to save a re-transcode later - which is the
@@ -138,10 +154,16 @@ export async function transcodeAudioTrack(
   }
   if (signal?.aborted) throw new FFmpegCanceled();
 
-  // decodeAudioData reports nothing and is not interruptible: announce the
-  // phase without a ratio rather than freeze the bar at 100 %.
+  // What follows reports nothing and is not interruptible: announce the phase
+  // without a ratio rather than freeze the bar at 100 %.
   onProgress?.({ phase: 'decoding', ratio: null });
-  const ctx = new OfflineAudioContext(1, 1, 48000);
+  const layout = parseWavPcm16(wavBytes);
+  if (layout) return { buffer: new TranscodedPcm(wavBytes, layout), compressed: cacheBytes };
+  // Not the plain 16-bit WAV that was asked for. Nothing known produces this,
+  // but the browser's decoder reads any WAV, so the old path is kept as the
+  // answer rather than failing a conversion that took minutes.
+  console.warn('transcoded WAV has an unexpected layout, decoding it whole');
+  const ctx = new OfflineAudioContext(1, 1, SESSION_SAMPLE_RATE);
   const buffer = await ctx.decodeAudioData(toOwnedBuffer(wavBytes));
   return { buffer, compressed: cacheBytes };
 }
