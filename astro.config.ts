@@ -4,6 +4,7 @@ import { defineConfig } from 'astro/config';
 
 import { crossOriginIsolation } from './integrations/crossOriginIsolation';
 import { ffmpegCore } from './integrations/ffmpegCore';
+import { offlineCache } from './integrations/offlineCache';
 import { onnxRuntime } from './integrations/onnxRuntime';
 import { sitemap } from './integrations/sitemap';
 import { ORIGIN } from './src/landing/langs';
@@ -79,7 +80,7 @@ export default defineConfig({
       },
     },
   },
-  integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap()],
+  integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap(), offlineCache()],
   vite: {
     plugins: [tailwindcss()],
     worker: {
