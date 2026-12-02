@@ -15,7 +15,7 @@ vi.mock('./ffmpeg', async () => {
 });
 
 const { remuxUnreadableContainer } = await import('./remuxContainer');
-const { FFmpegLoadFailed } = await import('./ffmpeg');
+const { FFmpegCanceled, FFmpegLoadFailed } = await import('./ffmpeg');
 
 const source = () => new File([new Uint8Array([1, 2, 3])], 'clip.avi', { lastModified: 42 });
 const mkvBytes = new Uint8Array([9, 9, 9]);
@@ -73,6 +73,21 @@ describe('remuxUnreadableContainer', () => {
       .mockRejectedValueOnce(new Error('still boom'));
 
     expect(await remuxUnreadableContainer(source())).toBeNull();
+  });
+
+  it('hands its signal to the job, and stops instead of retrying once it has aborted', async () => {
+    const controller = new AbortController();
+    runFFmpegJob.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new FFmpegCanceled();
+    });
+
+    await expect(
+      remuxUnreadableContainer(source(), { signal: controller.signal }),
+    ).rejects.toBeInstanceOf(FFmpegCanceled);
+    expect(runFFmpegJob.mock.calls[0]![0].signal).toBe(controller.signal);
+    // A cancel is not a refused stream: no second pass without subtitles.
+    expect(runFFmpegJob).toHaveBeenCalledTimes(1);
   });
 
   it('rethrows a converter-load failure instead of masking it as an unusable file', async () => {
