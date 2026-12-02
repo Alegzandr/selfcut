@@ -279,6 +279,13 @@ export class PlaybackEngine {
   private unsubscribeFonts?: () => void;
   private unsubscribeRenderPreview?: () => void;
 
+  /**
+   * Project frame the last playing repaint drew, counted from the transport
+   * anchor in the direction of travel. -1 right after a (re)start, so the first
+   * pass always paints. See `playbackFrameTime`.
+   */
+  private playFrame = -1;
+
   /** Render scale the last painted frame used - a rung change alone forces a repaint. */
   private lastRenderScale = 0;
 
@@ -476,6 +483,8 @@ export class PlaybackEngine {
     this.anchorCtxTime = startCtx;
     this.anchorMediaMs = fromMs;
     this.rate = state.playbackRate;
+    // The frame grid is counted from the anchor, so a new anchor is a new grid.
+    this.playFrame = -1;
     this.mix = null;
     // Backwards: the picture runs, the sound does not. A buffer source plays
     // one way only, so reversed audio means reversed COPIES of every decoded
@@ -637,6 +646,46 @@ export class PlaybackEngine {
    * the tab is hidden (see `onVisibility`), and two of them must not leave two
    * rAF chains running once it is visible again.
    */
+  /**
+   * The instant a PLAYING preview composites for transport time `tMs`: the
+   * project frame the transport has reached, not the tick's own timestamp.
+   *
+   * The loop runs at the display's refresh rate and the project at
+   * `PROJECT_FPS`. On a 120 or 144 Hz panel every tick used to be a new time,
+   * so every tick paid a full composite, a grade upload and a worker request
+   * per visible clip for an in-between frame the export will never contain.
+   * Snapped to the frame grid, the ticks between two project frames find the
+   * time unchanged and skip the repaint.
+   *
+   * The grid is counted from the transport anchor, in the direction of travel,
+   * so it works the same backwards, and the first frame of a playback is the
+   * very frame the paused preview was showing.
+   *
+   * A plain floor would stutter where the two rates match: on a 60 Hz display
+   * a tick lands about one frame after the previous one, and the audio clock
+   * it reads advances in steps of its own, so the floor repeats one frame and
+   * skips the next whenever the phase sits near a boundary. Hence the half
+   * frame of hysteresis: a tick that has not reached a new frame still steps
+   * to the next one once it is at least halfway there. The picture can lead
+   * the transport by half a frame at most (8 ms), and the long-run rate can
+   * never exceed the project's. `limitMs` is the edge the transport stops or
+   * wraps at, which that half frame of lead must not cross: the frame past a
+   * loop's out point may belong to another clip.
+   */
+  private playbackFrameTime(tMs: number, limitMs: number): number {
+    const dir = this.rate < 0 ? -1 : 1;
+    const elapsed = Math.max(0, ((tMs - this.anchorMediaMs) * dir) / FRAME_MS);
+    let frame = Math.floor(elapsed);
+    if (frame <= this.playFrame) {
+      const next = this.playFrame + 1;
+      const nextMs = this.anchorMediaMs + dir * next * FRAME_MS;
+      const inside = dir > 0 ? nextMs < limitMs : nextMs > limitMs;
+      frame = elapsed + 0.5 >= next && inside ? next : this.playFrame;
+    }
+    this.playFrame = frame;
+    return this.anchorMediaMs + dir * frame * FRAME_MS;
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
     try {
@@ -748,6 +797,9 @@ export class PlaybackEngine {
     }
 
     let t = state.currentTimeMs;
+    // Where the transport stops or wraps in its direction of travel, for the
+    // frame snapping below.
+    let travelLimitMs = 0;
     if (this.wasPlaying) {
       t = this.playbackTimeMs(state);
       const duration = compDurationMs(state.project, state.activeCompId);
@@ -772,6 +824,8 @@ export class PlaybackEngine {
         state.setPlaying(false);
       }
       state.setCurrentTimeFromEngine(t);
+      const armed = loop && loopEnd > loop.startMs ? loop : null;
+      travelLimitMs = this.rate > 0 ? (armed ? loopEnd : duration) : (armed?.startMs ?? 0);
     }
 
     // Audio is scheduled one window at a time and decoded a window ahead of
@@ -785,7 +839,12 @@ export class PlaybackEngine {
     // at that edge instead of the playhead's. Applied after the playback branch
     // so the transport clock (and `setCurrentTimeFromEngine`) stays untouched -
     // only what gets composited changes.
+    // The playhead above keeps the continuous time, so it glides at the
+    // display's rate; only the picture is snapped to the project's frames, and
+    // only while the transport runs. Paused, scrubbing or showing a trim edge,
+    // the frame asked for is exactly the one drawn.
     if (state.previewOverrideMs !== null) t = state.previewOverrideMs;
+    else if (this.wasPlaying && this.audioCtx) t = this.playbackFrameTime(t, travelLimitMs);
 
     // Preview resolution: composite at the chosen rung while playing. A rung
     // that still can't keep up is absorbed by frame dropping (audio is the
@@ -827,7 +886,8 @@ export class PlaybackEngine {
         // Audio is the clock, so a frame the renderer could not keep up with is
         // simply never drawn. Counting the frames the timeline skipped over is
         // the only way that shows up as a number instead of as "it feels rough".
-        const skipped = Math.round((t - this.lastDrawnMs) / FRAME_MS) - 1;
+        // Absolute, so a reverse pass counts its skipped frames too.
+        const skipped = Math.round(Math.abs(t - this.lastDrawnMs) / FRAME_MS) - 1;
         if (skipped > 0) count('droppedFrames', skipped);
       }
       if (t !== this.lastDrawnMs) {
