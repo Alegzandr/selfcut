@@ -84,12 +84,34 @@ export function onnxRuntime(): AstroIntegration {
         });
       },
 
-      'astro:build:done': async ({ dir }) => {
+      'astro:build:done': async ({ dir, logger }) => {
         const outDir = path.join(fileURLToPath(dir), URL_DIR);
         const src = sourceDir();
         await fs.promises.mkdir(outDir, { recursive: true });
         for (const name of FILES) {
           await fs.promises.copyFile(path.join(src, name), path.join(outDir, name));
+        }
+
+        // The bundler also emits its own hashed copy of the runtime: the
+        // transformers.js bundle carries a `new URL('...wasm', import.meta.url)`
+        // as its default location, and Vite turns that into an asset. Nothing
+        // ever requests it - the captions worker overrides `wasmPaths` with the
+        // directory above before a session is created - so it was 26 MB of
+        // every deploy that no visitor could download. Matched by the names
+        // listed in FILES, so a build that starts emitting something else here
+        // is left alone rather than silently trimmed.
+        const assetsDir = path.join(fileURLToPath(dir), 'assets');
+        const stems = FILES.filter((name) => name.endsWith('.wasm')).map((name) =>
+          name.slice(0, -'.wasm'.length),
+        );
+        for (const file of await fs.promises.readdir(assetsDir).catch(() => [])) {
+          const duplicate = stems.some(
+            (stem) => file.startsWith(`${stem}-`) || file.startsWith(`${stem}.`),
+          );
+          if (duplicate && file.endsWith('.wasm')) {
+            await fs.promises.rm(path.join(assetsDir, file));
+            logger.info(`removed unused duplicate assets/${file}`);
+          }
         }
       },
     },
