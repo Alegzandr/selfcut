@@ -11,6 +11,7 @@ import {
 } from './mediaCache';
 // The budget it is measured against is pure: see audioMemory.test.ts.
 import { audioCacheBudgetBytes } from './audioMemory';
+import { TranscodedPcm, parseWavPcm16 } from './pcmTrack';
 import type { MediaAsset } from '../types';
 
 /** Just enough of an AudioBuffer for the cache: planar f32 channels. */
@@ -46,6 +47,33 @@ function rampBuffer(): AudioBuffer {
   return buffer as unknown as AudioBuffer;
 }
 
+/**
+ * The same 70 s ramp as the converter hands it over: a 16-bit stereo WAV, left
+ * sample i (wrapped to 16 bits) and right its negation.
+ */
+function rampPcm(): TranscodedPcm {
+  const frames = 7000;
+  const bytes = new Uint8Array(44 + frames * 4);
+  const view = new DataView(bytes.buffer);
+  const ascii = (at: number, text: string) => {
+    for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i);
+  };
+  ascii(0, 'RIFF');
+  ascii(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 2, true);
+  view.setUint32(24, 100, true);
+  view.setUint16(34, 16, true);
+  ascii(36, 'data');
+  view.setUint32(40, frames * 4, true);
+  for (let i = 0; i < frames; i++) {
+    view.setInt16(44 + i * 4, i, true);
+    view.setInt16(46 + i * 4, -i, true);
+  }
+  return new TranscodedPcm(bytes, parseWavPcm16(bytes)!);
+}
+
 const audioAsset = (id: string): MediaAsset => ({
   id,
   file: new File([], `${id}.mka`),
@@ -73,6 +101,34 @@ describe('setTranscodedAudio', () => {
     // And now resident for the synchronous mix.
     expect(peekAudioRange('t1', 0, 30_000, 31_000)).toEqual([segment]);
     disposeAssetResources('t1');
+  });
+
+  it('publishes the converter\'s 16-bit PCM without expanding the whole track', async () => {
+    const pcm = rampPcm();
+    const whole = vi.spyOn(pcm, 'getChannelData');
+    const peaks = setTranscodedAudio('t4', 0, pcm);
+    // Same envelope as publishing the decoded float buffer would have given.
+    expect(peaks).toEqual(pcm.peaks());
+    expect(peaks).toHaveLength(10_500);
+    // The head is resident at once, like a warm.
+    const [head] = peekAudioRange('t4', 0, 0, 1000);
+    expect(head?.buffer.length).toBe(3000);
+    expect(head?.buffer.getChannelData(0)[2999]).toBe(2999 / 32768);
+    // Later segments come back from the stored bytes, de-interleaved.
+    const segment = await getAudioSegment(audioAsset('t4'), 0, 1);
+    expect(segment?.startMs).toBe(30_000);
+    expect(segment?.buffer.length).toBe(3000);
+    expect(segment?.buffer.numberOfChannels).toBe(2);
+    expect(segment?.buffer.sampleRate).toBe(100);
+    expect(segment?.buffer.getChannelData(0)[0]).toBe(3000 / 32768);
+    expect(segment?.buffer.getChannelData(1)[2999]).toBe(-5999 / 32768);
+    const tail = await getAudioSegment(audioAsset('t4'), 0, 2);
+    expect(tail?.buffer.length).toBe(1000);
+    expect(tail?.buffer.getChannelData(0)[999]).toBe(6999 / 32768);
+    expect(await getAudioSegment(audioAsset('t4'), 0, 3)).toBeNull();
+    // The point of the format: no whole-channel float copy was ever asked for.
+    expect(whole).not.toHaveBeenCalled();
+    disposeAssetResources('t4');
   });
 
   it('serves the primary key from the same buffers as the track (no second copy)', async () => {

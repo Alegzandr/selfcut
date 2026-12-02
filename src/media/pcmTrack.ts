@@ -66,10 +66,12 @@ export function parseWavPcm16(bytes: Uint8Array): PcmLayout | null {
       sampleRate = view.getUint32(body + 4, true);
     } else if (id === 'data') {
       if (sampleRate <= 0 || numberOfChannels <= 0) return null;
-      // The declared size is not trusted past the end of the file: a stream
-      // over 4 GB cannot state its length in a WAV header, and ffmpeg writes a
-      // placeholder there. What is actually present is what counts.
-      const available = Math.min(size, bytes.byteLength - body);
+      // The declared size is not trusted: a stream over 4 GB cannot state its
+      // length in a WAV header, and a writer that could not seek back leaves a
+      // placeholder (0 or all ones) there. What is actually present is what
+      // counts, and `data` is the last chunk ffmpeg writes.
+      const declared = size === 0 || size === 0xffffffff ? Infinity : size;
+      const available = Math.min(declared, bytes.byteLength - body);
       const length = Math.floor(available / (numberOfChannels * BYTES_PER_SAMPLE));
       return length > 0 ? { sampleRate, numberOfChannels, dataOffset: body, length } : null;
     }
@@ -84,12 +86,12 @@ export function parseWavPcm16(bytes: Uint8Array): PcmLayout | null {
  *
  * `samples` starts on a frame boundary; `out.length` frames are written.
  */
-export function deinterleaveS16(
+export function deinterleaveS16<T extends Float32Array>(
   samples: Int16Array,
   numberOfChannels: number,
   channel: number,
-  out: Float32Array,
-): Float32Array {
+  out: T,
+): T {
   for (let i = 0, j = channel; i < out.length; i++, j += numberOfChannels) {
     out[i] = samples[j]! * S16_SCALE;
   }
@@ -150,12 +152,7 @@ export class TranscodedPcm implements AudioBuffer {
       this.dataOffset + start * this.bytesPerFrame,
       count * this.numberOfChannels,
     );
-    return deinterleaveS16(
-      samples,
-      this.numberOfChannels,
-      channel,
-      new Float32Array(count),
-    ) as Float32Array<ArrayBuffer>;
+    return deinterleaveS16(samples, this.numberOfChannels, channel, new Float32Array(count));
   }
 
   /**
