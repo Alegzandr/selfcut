@@ -48,7 +48,8 @@ export interface ExportAttempt {
  * A REQUEST THAT WILL NOT COPY is not about the render either, but about what
  * this browser's structured clone accepts - and the two things in the request
  * that are not plain data are the file handle the worker streams into and the
- * still bitmaps it passes on to its segment workers. So each is dropped in
+ * pre-rasterized stills (SVG only; photos travel as files) it passes on to its
+ * segment workers. So each is dropped in
  * turn: buffer the output (no handle to copy), then render serially (no segment
  * workers to copy the stills to). Both cost something real, which is why
  * neither is the first thing tried, and both are instant to fall through: a
@@ -56,7 +57,9 @@ export interface ExportAttempt {
  *
  * Every other code is a statement about the project or the browser rather than
  * about how hard the render was asked to work, and re-running it would produce
- * the same failure more slowly.
+ * the same failure more slowly. A FULL DESTINATION is the clearest of them: no
+ * term here makes the file smaller, and a buffered retry of an output that did
+ * not fit on disk would only move the failure into memory.
  */
 export function nextAttempt(current: ExportAttempt, code: ExportErrorCode): ExportAttempt | null {
   if (code === 'segmentMismatch') {

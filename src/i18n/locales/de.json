@@ -641,6 +641,8 @@
   "errors.export.encoderStalled": "Der Video-Encoder antwortet nicht mehr, weder per Hardware noch per Software. Versuchen Sie eine Voreinstellung mit geringerer Auflösung oder laden Sie die Seite neu und exportieren Sie erneut.",
   "errors.export.audioMixFailed": "Die Tonspur konnte nicht berechnet werden, daher wurde der Export abgebrochen, statt ihn mit fehlendem Ton zu speichern. Versuchen Sie es erneut.",
   "errors.export.cannotClone": "Dieser Browser hat einen Teil des Renderings nicht an den Exportarbeiter kopiert ({{field}}), und die Ausweichwege halfen auch nicht. Laden Sie die Seite neu und exportieren Sie erneut; wenn es bleibt, melden Sie es mit diesem Namen.",
+  "errors.export.storageFull": "Dem Export ging der Speicherplatz aus, bevor er fertig war. Geben Sie Speicherplatz frei oder wählen Sie eine leichtere Voreinstellung oder einen kürzeren Bereich und exportieren Sie dann erneut.",
+  "errors.export.storageTooSmall": "Nicht genug Speicherplatz für diesen Export: Er benötigt etwa {{needed}}, und dieser Browser hat für die Website nur noch {{available}} frei. Geben Sie Speicherplatz frei oder wählen Sie eine leichtere Voreinstellung oder einen kürzeren Bereich.",
   "errors.export.disconnectedSources": "Einige Quelldateien sind getrennt: {{names}}. Verbinden Sie sie vor dem Export erneut.",
   "export.close": "Schließen",
   "mobile.settings": "Einstellungen",

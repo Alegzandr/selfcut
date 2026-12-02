@@ -96,6 +96,50 @@ describe('crc32 / buildZip', () => {
     expect(crc32(all.subarray(6), crc32(all.subarray(0, 6)))).toBe(crc32(all));
   });
 
+  it('agrees with the byte-at-a-time definition at every length and alignment', () => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+    const reference = (bytes: Uint8Array, crc = 0): number => {
+      let c = ~crc >>> 0;
+      for (const b of bytes) c = table[(c ^ b) & 0xff]! ^ (c >>> 8);
+      return ~c >>> 0;
+    };
+    // Deterministic noise, so a failure reproduces.
+    const data = new Uint8Array(4099);
+    let seed = 0x1234_5678;
+    for (let i = 0; i < data.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      data[i] = seed >>> 24;
+    }
+    for (const length of [0, 1, 7, 8, 9, 15, 16, 17, 63, 64, 1000, 4099]) {
+      for (const offset of [0, 1, 3]) {
+        const slice = data.subarray(offset, offset + length);
+        expect(crc32(slice)).toBe(reference(slice));
+      }
+    }
+    // Continued across an uneven split, as a stream hands it over.
+    expect(crc32(data.subarray(1001), crc32(data.subarray(0, 1001)))).toBe(reference(data));
+  });
+
+  it('checksums a large entry the same as a small one', async () => {
+    // Past the size that would go to the worker in a browser; here there is no
+    // Worker, which is the fallback path.
+    const big = new Uint8Array(1024 * 1024 + 13).fill(7);
+    const zip = await buildZip([{ name: 'rushes/big.bin', data: new Blob([big]) }]);
+    const view = new DataView(await zip.slice(0, 30).arrayBuffer());
+    expect(view.getUint32(14, true)).toBe(crc32(big));
+  });
+
+  it('stops when canceled', async () => {
+    await expect(
+      buildZip([{ name: 'a.txt', data: new Blob(['abc']) }], () => true),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
   it('writes a stored archive whose records point at each entry', async () => {
     const zip = await buildZip(
       [
