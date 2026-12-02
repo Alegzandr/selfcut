@@ -288,9 +288,25 @@ export function ExportSheet() {
   // every other way out of the sheet is already disabled while one runs. The
   // listener exists only for the length of the render: a page with a
   // `beforeunload` handler is not eligible for the back/forward cache.
+  const handingOver = useRef(false);
+  const handOver = (blob: Blob, filename: string) => {
+    handingOver.current = true;
+    try {
+      downloadBlob(blob, filename);
+    } finally {
+      // Not synchronously: the unload check runs when the click's navigation
+      // starts, which is not guaranteed to be inside `click()` itself.
+      window.setTimeout(() => (handingOver.current = false), 1000);
+    }
+  };
   useEffect(() => {
     if (phase.kind !== 'rendering') return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      // The finished file is handed to the browser by clicking a download
+      // link, and that click is announced as an unload while the sheet is
+      // still on its rendering phase. Prompting there would ask the user
+      // whether to leave over the very download they were waiting for.
+      if (handingOver.current) return;
       e.preventDefault();
       // Still what Safari and older Chromium key the prompt on.
       e.returnValue = '';
@@ -352,7 +368,7 @@ export function ExportSheet() {
     );
     handleRef.current = handle;
     void settle(handle.promise, isCurrent, ({ blob, filename, stems }) => {
-      downloadBlob(blob, filename);
+      handOver(blob, filename);
       setPhase({ kind: 'done', filename, blob, normalization: null, stems });
     });
   };
@@ -383,7 +399,7 @@ export function ExportSheet() {
     handleRef.current = handle;
     void settle(handle.promise, isCurrent, ({ blob, filename, normalization }) => {
       // Nothing to download when the worker streamed into the user's file.
-      if (blob) downloadBlob(blob, filename);
+      if (blob) handOver(blob, filename);
       setPhase({ kind: 'done', filename, blob, normalization });
     });
   };
