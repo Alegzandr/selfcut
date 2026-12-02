@@ -34,7 +34,13 @@ import { useCaptionsSupported } from '../media/useCaptionCapabilities';
 import { formatBytes } from '../lib/bytes';
 import { storageFolderSupported } from '../lib/storageFolder';
 import { Row, Rows } from './preferenceRows';
-import { StorageLocationNotes, StorageLocationRow, useStorageLocation } from './StorageLocation';
+import {
+  StorageLocationNotes,
+  StorageLocationRow,
+  StorageModeNote,
+  StorageModeRow,
+  useStorageLocation,
+} from './StorageLocation';
 
 const TIME_FORMATS: readonly { value: TimeFormat; labelKey: ParseKeys }[] = [
   { value: 'timecode', labelKey: 'preferences.timeFormat.timecode' },
@@ -339,9 +345,11 @@ function DataTab() {
               ))}
             </div>
           )}
+          <StorageModeRow selectClass={SELECT_CLASS} />
           {folderSupported && <StorageLocationRow model={location} />}
         </Rows>
       )}
+      <StorageModeNote />
       {folderSupported ? (
         <StorageLocationNotes model={location} />
       ) : (

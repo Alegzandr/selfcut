@@ -4,6 +4,7 @@ import { defineConfig } from 'astro/config';
 
 import { crossOriginIsolation } from './integrations/crossOriginIsolation';
 import { ffmpegCore } from './integrations/ffmpegCore';
+import { offlineCache } from './integrations/offlineCache';
 import { onnxRuntime } from './integrations/onnxRuntime';
 import { sitemap } from './integrations/sitemap';
 import { ORIGIN } from './src/landing/langs';
@@ -79,11 +80,19 @@ export default defineConfig({
       },
     },
   },
-  integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap()],
+  integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap(), offlineCache()],
   vite: {
     plugins: [tailwindcss()],
     worker: {
       format: 'es',
+    },
+    server: {
+      watch: {
+        // Agent worktrees are whole checkouts of this repository living under
+        // the project root. Watched, every file an agent saves there reloads
+        // the page being worked on (or tested) here.
+        ignored: ['**/.claude/**'],
+      },
     },
     optimizeDeps: {
       // ffmpeg.wasm locates its worker with `new URL('./worker.js', import.meta.url)`.

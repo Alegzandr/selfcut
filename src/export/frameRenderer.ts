@@ -4,7 +4,7 @@ import { findComp, isTextClip, outputDimensions, shouldBlendFrames, timelineToSo
 import { drawTracks, forEachActiveMediaClip, invalidateResampling } from '../preview/compositor';
 import { syncLuts } from '../preview/colorPass';
 import { loadFonts } from '../lib/fonts';
-import { StillFrame, type DrawableFrame } from '../media/stillImage';
+import { StillFrame, decodeRasterImage, type DrawableFrame } from '../media/stillImage';
 import { FONT_STALL_MS, TEARDOWN_STALL_MS, withDeadline } from './stallGuard';
 import { ClipReader } from './clipReader';
 import { endSpan, span } from '../perf/probe';
@@ -43,8 +43,17 @@ export interface FrameRendererOptions {
   project: Project;
   /** assetId → source file, for every asset the project references. */
   files: Record<string, File>;
-  /** assetId → pre-rasterized still (SVG needs the DOM, so the main thread does it). */
+  /**
+   * assetId → pre-rasterized still, for the few that need the DOM to rasterize
+   * (SVG; see `needsDomRasterization`). The renderer owns these from here and
+   * closes them in `dispose`.
+   */
   stills: Record<string, ImageBitmap>;
+  /**
+   * Ids of the raster stills, which are in `files` like any other source and
+   * are decoded here, on first use. Absent means there are none.
+   */
+  rasterStills?: readonly string[];
   width: number;
   height: number;
   /** Output frame rate; frame `i` renders timeline time `startMs + i/fps`. */
@@ -57,6 +66,20 @@ export class FrameRenderer {
   readonly canvas: OffscreenCanvas;
   private readonly ctx: OffscreenCanvasRenderingContext2D;
   private readonly stills: Map<string, StillFrame>;
+  private readonly rasterStills: ReadonlySet<string>;
+  /**
+   * Raster stills decoded so far, by asset id. Decoded on first use and closed
+   * as soon as no layer shows them, exactly like the readers below and for the
+   * same reason: a 12 MP photo is ~48 MB of RGBA, so a slideshow decoded up
+   * front is gigabytes held for pictures that are on screen one at a time. A
+   * still that comes back later is simply decoded again, which costs one frame
+   * a few tens of milliseconds.
+   *
+   * Held as promises so two clips of one photo in the same frame share a
+   * decode, and resolved to null when the file would not decode: the clip then
+   * renders nothing, on every frame, without retrying on each of them.
+   */
+  private readonly decodedStills = new Map<string, Promise<StillFrame | null>>();
   private readonly inputs = new Map<string, Input>();
   /**
    * One reader per clip instance, created on first use and released as soon as the clip
@@ -87,6 +110,7 @@ export class FrameRenderer {
     this.stills = new Map(
       Object.entries(opts.stills).map(([assetId, bitmap]) => [assetId, new StillFrame(bitmap)]),
     );
+    this.rasterStills = new Set(opts.rasterStills ?? []);
     this.canvas = new OffscreenCanvas(opts.width, opts.height);
     // No alpha channel: every frame starts as an opaque black fill, so the canvas
     // never needs one. Dropping it skips premultiplied blending on each drawImage
@@ -146,6 +170,34 @@ export class FrameRenderer {
     return null;
   };
 
+  /**
+   * The decoded still for a raster image asset, or undefined when the asset is
+   * not one. Decoded by the worker that draws it rather than handed over as a
+   * bitmap: the `File` crosses every worker boundary by reference, where a
+   * bitmap was a full copy per worker and per slice - and one WebKit refuses
+   * to make at all.
+   */
+  private rasterStill(assetId: string): Promise<StillFrame | null> | undefined {
+    if (!this.rasterStills.has(assetId)) return undefined;
+    let decoded = this.decodedStills.get(assetId);
+    if (!decoded) {
+      const file = this.opts.files[assetId];
+      decoded = file
+        ? decodeRasterImage(file).then(
+            (bitmap) => new StillFrame(bitmap),
+            (err: unknown) => {
+              // Same outcome as a still the main thread could not rasterize:
+              // its clips render nothing rather than killing the export.
+              console.warn(`[export] still ${assetId} could not be decoded:`, err);
+              return null;
+            },
+          )
+        : Promise.resolve(null);
+      this.decodedStills.set(assetId, decoded);
+    }
+    return decoded;
+  }
+
   private reader(clip: Clip, instance: string): ClipReader {
     let reader = this.readers.get(instance);
     if (!reader) {
@@ -190,6 +242,11 @@ export class FrameRenderer {
           entry.sample = still;
           return;
         }
+        const raster = this.rasterStill(clip.assetId);
+        if (raster) {
+          entry.sample = await raster;
+          return;
+        }
         entry.sample = await this.reader(clip, instance).frameAt(
           timelineToSourceMs(clip, atMs) / 1000,
           shouldBlendFrames(clip, atMs),
@@ -221,12 +278,21 @@ export class FrameRenderer {
   }
 
   /**
-   * Release the decoders of clips the render head has moved past.
+   * Release the decoders of clips the render head has moved past, and the
+   * raster stills no layer of this frame showed.
    *
    * Called after the frame has been captured, never before: the layers hold
    * frames these readers own, and it is the capture that copies them out.
    */
   async releaseFinishedReaders(): Promise<void> {
+    if (this.decodedStills.size > 0) {
+      const shown = new Set(this.decodes.map((entry) => entry.clip.assetId));
+      for (const [assetId, decoded] of [...this.decodedStills]) {
+        if (shown.has(assetId)) continue;
+        this.decodedStills.delete(assetId);
+        closeStill(decoded);
+      }
+    }
     const visible = new Set(this.decodes.map((entry) => entry.instance));
     for (const [instance, reader] of [...this.readers]) {
       if (visible.has(instance)) continue;
@@ -246,9 +312,26 @@ export class FrameRenderer {
       }
     }
     this.stills.clear();
+    for (const decoded of this.decodedStills.values()) closeStill(decoded);
+    this.decodedStills.clear();
     for (const input of this.inputs.values()) input.dispose();
     this.inputs.clear();
   }
+}
+
+/**
+ * Close a lazily decoded still once its decode has settled. Not awaited: a
+ * decode still in flight belongs to a frame that was abandoned, and nothing on
+ * the way out of a render should wait on it.
+ */
+function closeStill(decoded: Promise<StillFrame | null>): void {
+  void decoded.then((still) => {
+    try {
+      still?.close();
+    } catch {
+      /* already closed */
+    }
+  });
 }
 
 /**

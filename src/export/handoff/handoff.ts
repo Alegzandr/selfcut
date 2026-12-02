@@ -9,6 +9,7 @@ import { buildXmeml } from './xmeml';
 import { buildZip, MAX_ZIP_BYTES, ZipTooLargeError, type ZipEntry } from './zip';
 import { cleanName, rushNames, stemProject } from './folder';
 import { disconnectedSourceNames, exportSpan } from '../span';
+import { holdWakeLock } from '../../lib/wakeLock';
 
 /**
  * "For my editor": the cut as a folder an editor on Premiere or DaVinci can
@@ -157,6 +158,10 @@ export function startHandoff(
     onProgress(1);
     return { blob, filename: `${base}.zip`, stems };
   })();
+
+  // Stems are rendered and rushes are hashed for minutes with nobody watching.
+  const releaseWakeLock = holdWakeLock();
+  void promise.finally(releaseWakeLock).catch(() => undefined);
 
   return {
     promise,

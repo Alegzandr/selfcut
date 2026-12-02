@@ -1,6 +1,6 @@
 import type { StoreSet, StoreGet, SliceHelpers } from '../sliceHelpers';
 import type { EditorState } from '../editorState';
-import { projectDurationMs } from '../../model';
+import { compDurationMs } from '../../model';
 import { clamp } from '../../lib/time';
 import { MAX_SHUTTLE_RATE, MIN_REGION_MS, MIN_SHUTTLE_RATE } from '../../app/config';
 
@@ -20,7 +20,8 @@ export function createPlaybackSlice(
 > {
   return {
     seek: (ms) => {
-      const duration = projectDurationMs(get().project);
+      // The timeline on screen, which inside a composition is not the root's.
+      const duration = compDurationMs(get().project, get().activeCompId);
       set({
         currentTimeMs: clamp(ms, 0, Math.max(duration, 0)),
         seekVersion: get().seekVersion + 1,
@@ -66,7 +67,7 @@ export function createPlaybackSlice(
       const other = edge === 'in' ? loopRegion?.endMs : loopRegion?.startMs;
       // No region yet (or the edge would cross the other one): the untouched edge
       // falls back to the project end (I) or the origin (O).
-      const fallback = edge === 'in' ? projectDurationMs(get().project) : 0;
+      const fallback = edge === 'in' ? compDurationMs(get().project, get().activeCompId) : 0;
       const anchor = other ?? fallback;
       get().setLoopRegion(
         edge === 'in'

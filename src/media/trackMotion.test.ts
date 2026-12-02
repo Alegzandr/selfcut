@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { createTracker, extractPatch, searchPatch, trackFrames, type GrayFrame } from './trackMotion';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTracker,
+  extractPatch,
+  searchPatch,
+  trackFrames,
+  yieldToMain,
+  type GrayFrame,
+} from './trackMotion';
 
 const W = 120;
 const H = 90;
@@ -85,5 +92,29 @@ describe('createTracker', () => {
     expect(tracker.motion).toEqual(trackFrames(shifts.map(shifted), p1, p2, OPTS));
     expect(tracker.motion.tx).toHaveLength(shifts.length);
     expect(tracker.motion.tx[3]).toBeCloseTo(7 / W, 2);
+  });
+});
+
+describe('yieldToMain', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('uses scheduler.yield where the browser has it', async () => {
+    const yielded = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('scheduler', { yield: yielded });
+    await yieldToMain();
+    expect(yielded).toHaveBeenCalledTimes(1);
+  });
+
+  it('otherwise resumes in a later task, not in the same microtask checkpoint', async () => {
+    vi.stubGlobal('scheduler', undefined);
+    const order: string[] = [];
+    const resumed = yieldToMain().then(() => order.push('resumed'));
+    // A chain of microtasks far longer than a promise hop: all of it must run
+    // before the yield returns, which a resolved promise would not allow.
+    let chain = Promise.resolve();
+    for (let i = 0; i < 50; i++) chain = chain.then(() => undefined);
+    void chain.then(() => order.push('microtasks drained'));
+    await resumed;
+    expect(order).toEqual(['microtasks drained', 'resumed']);
   });
 });

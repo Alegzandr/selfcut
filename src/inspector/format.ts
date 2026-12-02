@@ -1,5 +1,19 @@
 import i18n from '../i18n';
 
+// A formatter is expensive to build and free to reuse, and these run in render:
+// once per clip badge on the timeline and once per slider in the inspector.
+// Kept per language, so a change of interface language simply starts new ones.
+const formatters = new Map<string, Intl.NumberFormat>();
+function formatter(name: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = `${i18n.language}|${name}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.NumberFormat(i18n.language, options);
+    formatters.set(key, f);
+  }
+  return f;
+}
+
 // Slider read-outs are numbers, so they follow the locale, not the dictionary:
 // "50 %" in French, "1,5 s" instead of "1.5s".
 //
@@ -9,7 +23,7 @@ import i18n from '../i18n';
 // still shows black bars look identical in the panel. Whole values keep reading
 // as "50 %" — the digit appears when there is something to say.
 export const pct = (v: number) =>
-  new Intl.NumberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(v);
+  formatter('pct', { style: 'percent', maximumFractionDigits: 1 }).format(v);
 /**
  * Linear gain (1 = unity) as a signed dB read-out, the unit audio people
  * actually reason in: 0.5 -> "-6.0 dB", 2 -> "+6.0 dB", silence -> "-inf dB".
@@ -17,7 +31,7 @@ export const pct = (v: number) =>
 export const gainDb = (v: number) => {
   if (v <= 0) return '-∞ dB';
   const db = 20 * Math.log10(v);
-  const n = new Intl.NumberFormat(i18n.language, {
+  const n = formatter('db', {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
     signDisplay: 'exceptZero',
@@ -25,7 +39,7 @@ export const gainDb = (v: number) => {
   return `${n} dB`;
 };
 export const seconds = (ms: number) =>
-  new Intl.NumberFormat(i18n.language, {
+  formatter('seconds', {
     style: 'unit',
     unit: 'second',
     unitDisplay: 'narrow',
@@ -40,4 +54,4 @@ export const seconds = (ms: number) =>
  * side of 1× it is on to the frame.
  */
 export const speedX = (v: number) =>
-  `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(v)}×`;
+  `${formatter('speed', { maximumFractionDigits: 2 }).format(v)}×`;

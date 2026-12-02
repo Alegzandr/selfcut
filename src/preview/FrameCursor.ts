@@ -42,6 +42,15 @@ export function liveCursorCount(): number {
  */
 const MAX_WORKER_RESTARTS = 3;
 let workerRestarts = 0;
+let lastRestartAt = 0;
+/**
+ * A worker that has been delivering pictures for this long since its last
+ * restart has recovered, and its earlier crashes stop counting. The cap is
+ * there for a worker that dies on every boot; without this it also added up
+ * three unrelated crashes hours apart (a GPU process reset, a tab discarded
+ * decoder) and ended preview decoding for the rest of the session.
+ */
+const WORKER_HEALTHY_MS = 30_000;
 
 /**
  * Times a single cursor rebuilds itself on the SAME worker before the failure
@@ -127,6 +136,7 @@ function restartWorker(reason: string): void {
     return;
   }
   workerRestarts++;
+  lastRestartAt = performance.now();
   console.warn(`[preview] frame worker restarting (${workerRestarts}/${MAX_WORKER_RESTARTS}):`, reason);
   for (const proxy of proxies.values()) proxy.reopen();
 }
@@ -141,6 +151,11 @@ function send(message: PreviewWorkerRequest): void {
  * of mediabunny's VideoSample is reproduced here (source rect mapped back
  * onto the pre-rotation image, canvas rotated around the destination center).
  */
+interface BlendScratch {
+  canvas: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+}
+
 class RemoteFrame implements DrawableFrame {
   /**
    * The two frames cross-faded into one surface, built on first use and kept
@@ -151,7 +166,11 @@ class RemoteFrame implements DrawableFrame {
   private blended: OffscreenCanvas | null = null;
   private blendTried = false;
 
-  constructor(private msg: FrameMessage) {}
+  constructor(
+    private msg: FrameMessage,
+    /** The owning cursor's scratch surface for a blend; see `FrameCursor.blendScratch`. */
+    private blendScratch: (w: number, h: number) => BlendScratch | null,
+  ) {}
 
   /**
    * Whether this frame can be blended at all.
@@ -181,9 +200,9 @@ class RemoteFrame implements DrawableFrame {
     try {
       // Pre-rotation size, so the rotation mapping in `draw` and the direct GPU
       // upload both keep working against the geometry they already expect.
-      const canvas = new OffscreenCanvas(squarePixelWidth, squarePixelHeight);
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) return this.msg.frame;
+      const scratch = this.blendScratch(squarePixelWidth, squarePixelHeight);
+      if (!scratch) return this.msg.frame;
+      const { canvas, ctx } = scratch;
       ctx.drawImage(frame, 0, 0, squarePixelWidth, squarePixelHeight);
       ctx.globalAlpha = mix!;
       ctx.drawImage(next!, 0, 0, squarePixelWidth, squarePixelHeight);
@@ -283,6 +302,28 @@ export class FrameCursor {
   private id = `cursor-${nextCursorId++}`;
   private current: RemoteFrame | null = null;
   private disposed = false;
+  /**
+   * The one surface this cursor's blended frames are composed on.
+   *
+   * A blend used to allocate a source-sized canvas per frame and leave it to
+   * the collector: at 4K that is 33 MB sixty times a second, reclaimed whenever
+   * GC got round to it. One canvas is enough, because `receive` closes the
+   * previous frame before it builds the next - there is never a second blended
+   * frame alive to share it with.
+   */
+  private scratch: BlendScratch | null = null;
+  private blendScratch = (w: number, h: number): BlendScratch | null => {
+    if (!this.scratch) {
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) return null;
+      this.scratch = { canvas, ctx };
+    } else if (this.scratch.canvas.width !== w || this.scratch.canvas.height !== h) {
+      this.scratch.canvas.width = w;
+      this.scratch.canvas.height = h;
+    }
+    return this.scratch;
+  };
   /** Last requested time, to skip re-posting the identical paused request every rAF. */
   private lastSentSec = NaN;
   /** Whether the last request asked for a blend, so a worker restart re-asks for the same thing. */
@@ -365,11 +406,14 @@ export class FrameCursor {
       return;
     }
     this.current?.close();
-    this.current = new RemoteFrame(msg);
+    this.current = new RemoteFrame(msg, this.blendScratch);
     // A picture arrived: whatever went wrong before is over, and the next
     // failure deserves the same full ladder of recovery this one got.
     this.produced = true;
     this.reopens = 0;
+    if (workerRestarts > 0 && performance.now() - lastRestartAt > WORKER_HEALTHY_MS) {
+      workerRestarts = 0;
+    }
     this.onFrame?.();
   }
 
@@ -408,5 +452,11 @@ export class FrameCursor {
     send({ type: 'dispose', cursorId: this.id });
     this.current?.close();
     this.current = null;
+    // Give the backing store back now rather than whenever the canvas is collected.
+    if (this.scratch) {
+      this.scratch.canvas.width = 0;
+      this.scratch.canvas.height = 0;
+      this.scratch = null;
+    }
   }
 }

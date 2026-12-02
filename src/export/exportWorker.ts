@@ -324,7 +324,47 @@ function asEncoderStall(err: unknown): never {
 const worker = self as unknown as {
   postMessage(message: WorkerReply, options?: StructuredSerializeOptions): void;
   onmessage: ((e: MessageEvent<MainToWorker>) => void) | null;
+  onmessageerror: ((e: MessageEvent) => void) | null;
 };
+
+/**
+ * Set when a write to the destination came up short or was refused for lack of
+ * room. Kept beside the error itself because the muxer sits between the sink
+ * and the render loop, and what comes out of it after a failed write is not
+ * promised to be the error that went in.
+ */
+let sinkFull = false;
+
+/** The browser's way of saying a write did not fit, on either kind of sink. */
+function isQuotaError(err: unknown): boolean {
+  let e: unknown = err;
+  for (let depth = 0; e && depth < 4; depth++) {
+    if ((e as { name?: unknown }).name === 'QuotaExceededError') return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** Whether a render is in progress, for the handlers that have no request in hand. */
+let rendering = false;
+
+/**
+ * Report a failed render: by code when it is one the main thread can act on or
+ * word, as a raw diagnostic otherwise.
+ */
+function reportFailure(err: unknown): void {
+  // The full sink first, whatever the error says: a write that failed can
+  // leave the muxer waiting on it, and what then reaches this point is a
+  // deadline that reads as a stalled encoder and would be retried twice over,
+  // onto the same full disk.
+  if (sinkFull || isQuotaError(err)) {
+    worker.postMessage({ type: 'error', code: 'storageFull' });
+  } else if (err instanceof ExportError) {
+    worker.postMessage({ type: 'error', code: err.code });
+  } else {
+    worker.postMessage({ type: 'crash', detail: err instanceof Error ? err.message : String(err) });
+  }
+}
 
 /**
  * Resolver for the mix chunk currently being awaited.
@@ -355,21 +395,35 @@ worker.onmessage = (e) => {
     renewAudioDeadline?.();
     return;
   }
+  if (msg.type !== 'export') return;
   void (async () => {
+    rendering = true;
     try {
-      if (msg.type === 'export') {
-        if (msg.preset.kind === 'mp3') await exportMp3(msg);
-        else await exportMp4(msg, msg.preset);
-      }
+      if (msg.preset.kind === 'mp3') await exportMp3(msg);
+      else await exportMp4(msg, msg.preset);
     } catch (err) {
-      worker.postMessage(
-        err instanceof ExportError
-          ? { type: 'error', code: err.code }
-          : { type: 'crash', detail: err instanceof Error ? err.message : String(err) },
-      );
+      reportFailure(err);
+    } finally {
+      rendering = false;
     }
   })();
 };
+
+// A message that arrives but cannot be deserialized never reaches `onmessage`.
+// For the export request that is a render that never starts, and for a slice of
+// the mix one that waits out its whole deadline, so both are reported at once.
+worker.onmessageerror = () => {
+  reportFailure(new Error('a message from the page could not be read'));
+};
+
+// A rejection nothing awaited does not fire the page's `worker.onerror` the way
+// a thrown exception does, so the render it belonged to would stop with nothing
+// said. Reported only while a render is running: once the file has been handed
+// back, the only promises left are teardowns that were abandoned on purpose.
+self.addEventListener('unhandledrejection', (event) => {
+  if (!rendering) return;
+  reportFailure((event as PromiseRejectionEvent).reason);
+});
 
 /**
  * Ask the main thread for the next slice of the mix and wait for it.
@@ -523,6 +577,11 @@ async function openWritable(sink: ExportSink): Promise<WritableStream<StreamTarg
  * shorter than the last one would end with the tail of that one still on it.
  * `close()` is what releases the lock the main thread then needs to read the
  * file, so it runs on the way out of both endings.
+ *
+ * A write that runs out of quota either throws `QuotaExceededError` or, on some
+ * engines, quietly writes fewer bytes than it was given and returns the count.
+ * The second is the dangerous one - the render would carry on and finish a file
+ * with a hole in it - so a short write is raised as the same failure.
  */
 async function syncAccessStream(
   handle: FileSystemFileHandle,
@@ -531,7 +590,17 @@ async function syncAccessStream(
   access.truncate(0);
   return new WritableStream<StreamTargetChunk>({
     write(chunk) {
-      access.write(chunk.data, { at: chunk.position });
+      let written: number;
+      try {
+        written = access.write(chunk.data, { at: chunk.position });
+      } catch (err) {
+        if (isQuotaError(err)) sinkFull = true;
+        throw err;
+      }
+      if (written !== chunk.data.byteLength) {
+        sinkFull = true;
+        throw new ExportError('storageFull');
+      }
     },
     close() {
       access.flush();
@@ -636,6 +705,7 @@ async function exportMp4(req: ExportRequest, preset: Mp4Preset): Promise<void> {
         project,
         files,
         stills: req.stills,
+        rasterStills: req.rasterStills,
         width,
         height,
         fps: preset.fps,
@@ -954,8 +1024,11 @@ async function renderParallel(
       project: req.project,
       files: req.files,
       // Cloned, not transferred: every worker needs its own copy of every still,
-      // and a transfer would move the bitmap out of this worker's reach.
+      // and a transfer would move the bitmap out of this worker's reach. Only
+      // the stills that needed the DOM are in here (SVG); a photo is decoded by
+      // the worker that draws it, from the file.
       stills: req.stills,
+      rasterStills: req.rasterStills,
       width: preset.width,
       height: preset.height,
       fps: preset.fps,
@@ -971,11 +1044,12 @@ async function renderParallel(
     try {
       w.postMessage(request);
     } catch (err) {
-      // The stills are copied to every segment worker, and an ImageBitmap is
-      // not copyable on every engine (WebKit transfers one but will not clone
-      // it). Reported as what it is, so the main thread re-runs the render
-      // serially - one worker, which is handed the bitmaps it already holds -
-      // rather than as a crash with the browser's own unattributed sentence.
+      // The pre-rasterized stills are copied to every segment worker, and an
+      // ImageBitmap is not copyable on every engine (WebKit transfers one but
+      // will not clone it). Reported as what it is, so the main thread re-runs
+      // the render serially - one worker, which is handed the bitmaps it
+      // already holds - rather than as a crash with the browser's own
+      // unattributed sentence.
       if (err instanceof DOMException && err.name === 'DataCloneError') {
         throw new ExportError('cannotClone');
       }
@@ -1087,6 +1161,13 @@ async function renderParallel(
       w.onerror = (event) => {
         event.preventDefault?.();
         const err = new Error(event instanceof ErrorEvent ? event.message : 'segment worker failed');
+        failure = err;
+        fail(err);
+      };
+      // Otherwise only noticed minutes later by the silence watchdog, and then
+      // reported as a stalled encoder.
+      w.onmessageerror = () => {
+        const err = new Error('unreadable message from a segment worker');
         failure = err;
         fail(err);
       };

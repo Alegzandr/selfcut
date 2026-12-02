@@ -19,10 +19,13 @@ export interface SegmentRequest {
   project: Project;
   files: Record<string, File>;
   /**
-   * Cloned rather than transferred: an ImageBitmap is both, and every segment
-   * worker needs its own copy of every still.
+   * The stills only the main thread could rasterize (SVG). Cloned rather than
+   * transferred: an ImageBitmap is both, and every segment worker needs its own
+   * copy for every slice. Nearly always empty.
    */
   stills: Record<string, ImageBitmap>;
+  /** Ids of the raster stills this worker decodes itself, from `files`. */
+  rasterStills: string[];
   width: number;
   height: number;
   fps: number;
@@ -72,6 +75,9 @@ export type SegmentReply =
    */
   | { type: 'segmentPreview'; index: number; bitmap: ImageBitmap; timeMs: number }
   /**
+   * `index` is -1 when the failure is not tied to a slice this worker could
+   * name (a request that arrived unreadable).
+   *
    * `stalled` marks the one failure that is about the encoder rather than about
    * this slice: it emitted nothing at all. The lead turns it into an
    * `encoderStalled` code so the render is retried on the software encoder,

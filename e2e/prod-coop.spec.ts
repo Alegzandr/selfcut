@@ -47,6 +47,55 @@ test('the service worker isolates the editor without breaking it', async ({ page
 });
 
 /**
+ * The same worker keeps an offline copy of the editor. Nothing the editor does
+ * needs a server, so losing the network must not lose the editor - and the copy
+ * has to come back isolated, or going offline would quietly cost the threaded
+ * ffmpeg core as well.
+ */
+test('the editor loads with no network once it has been visited', async ({ page, context }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(String(err)));
+
+  await page.goto('/app/');
+  // `ready` resolves once the worker is active, which is after its install
+  // step has finished filling the shell cache.
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const cached = await page.evaluate(async () => {
+    const names = await caches.keys();
+    const shell = await (await caches.open('selfcut-shell')).keys();
+    const assets = await (await caches.open('selfcut-assets')).keys();
+    return { names, shell: shell.length, assets: assets.length };
+  });
+  expect(cached.shell).toBe(1);
+  expect(cached.assets).toBeGreaterThan(5);
+  expect(cached.names.some((name) => name.startsWith('selfcut-static-'))).toBe(true);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('canvas').first()).toBeVisible();
+  await expect(page.getByText('Drop your clips here', { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+  // The decode worker is a lazily imported chunk: it has to start from the
+  // cache, carrying the headers a worker needs under an isolated document.
+  const workerStarts = await page.evaluate(async () => {
+    const assets = await (await caches.open('selfcut-assets')).keys();
+    const url = assets.map((r) => r.url).find((u) => /frameWorker/.test(u));
+    if (!url) return 'no frameWorker chunk cached';
+    return new Promise<string>((resolve) => {
+      const worker = new Worker(url, { type: 'module' });
+      worker.onerror = () => resolve('error');
+      setTimeout(() => {
+        worker.terminate();
+        resolve('ok');
+      }, 1500);
+    });
+  });
+  expect(workerStarts).toBe('ok');
+  expect(errors).toEqual([]);
+  await context.setOffline(false);
+});
+
+/**
  * The threaded core has to be on the built site for an isolated page to have
  * anything to load. It is copied by a build plugin, not by rollup, so nothing
  * else would notice it going missing until a user asked for a transcode.

@@ -15,6 +15,13 @@ import {
   segmentIndexes,
   segmentStartMs,
 } from './audioSegments';
+import { TranscodedPcm, deinterleaveS16 } from './pcmTrack';
+import { PeakEnvelope, expectedPeakBins, peaksFromPcm } from './peaksMath';
+import { cancelWorkerPeaks, requestWorkerPeaks } from './peaksClient';
+
+// Lives with the rest of the envelope math; re-exported because callers have
+// always asked the cache what a complete set of peaks looks like.
+export { expectedPeakBins };
 
 /**
  * Cache key for a single audio track of an asset. `undefined` means the source's
@@ -90,6 +97,8 @@ export function disposeAssetResources(assetId: string): void {
     if (key.startsWith(prefix)) transcodedSources.delete(key);
   }
   primaryAliases.delete(assetId);
+  // A pass still reading the file in the worker has nobody left to answer.
+  cancelWorkerPeaks(assetId);
 }
 
 /**
@@ -176,13 +185,24 @@ interface AudioEntry {
 }
 
 /**
- * The whole PCM of a transcoded track, kept in a Blob (planar f32, one channel
- * after another) so any evicted segment can be read back without the browser
- * decoder - which cannot handle this track - and without holding the whole
- * track as live AudioBuffers. Keyed by `audioKey`.
+ * The whole PCM of a transcoded track, kept in a Blob so any evicted segment
+ * can be read back without the browser decoder - which cannot handle this
+ * track - and without holding the whole track as live AudioBuffers. Keyed by
+ * `audioKey`.
  */
 interface TranscodedSource {
   blob: Blob;
+  /**
+   * How the Blob is laid out.
+   *
+   * 's16-interleaved' is the converter's own output, wrapped as it came: half
+   * the size of float, and never expanded as a whole. 'f32-planar' (one channel
+   * after another) is what a decoded AudioBuffer is copied into - the reopen
+   * path, which gets its PCM from the browser's decoder.
+   */
+  layout: 'f32-planar' | 's16-interleaved';
+  /** Byte offset of the first sample in the Blob (a WAV keeps its header). */
+  dataOffset: number;
   sampleRate: number;
   numberOfChannels: number;
   /** Frames per channel. */
@@ -404,8 +424,20 @@ async function readTranscodedSegment(source: TranscodedSource, index: number): P
       numberOfChannels: source.numberOfChannels,
       sampleRate: source.sampleRate,
     });
+    if (source.layout === 's16-interleaved') {
+      // One read for every channel: the frames sit side by side in the Blob.
+      const frameBytes = source.numberOfChannels * 2;
+      const at = source.dataOffset + from * frameBytes;
+      const bytes = await source.blob.slice(at, at + frames * frameBytes).arrayBuffer();
+      const samples = new Int16Array(bytes);
+      const scratch = new Float32Array(frames);
+      for (let ch = 0; ch < source.numberOfChannels; ch++) {
+        target.copyToChannel(deinterleaveS16(samples, source.numberOfChannels, ch, scratch), ch, 0);
+      }
+      return { buffer: target, startMs, index };
+    }
     for (let ch = 0; ch < source.numberOfChannels; ch++) {
-      const at = (ch * source.length + from) * 4;
+      const at = source.dataOffset + (ch * source.length + from) * 4;
       const bytes = await source.blob.slice(at, at + frames * 4).arrayBuffer();
       target.copyToChannel(new Float32Array(bytes), ch, 0);
     }
@@ -688,8 +720,13 @@ export function warmAudio(asset: MediaAsset): void {
  * somewhere to come back from short of the minutes-long conversion that
  * produced it. Only the head is sliced eagerly, like `warmAudio`.
  *
- * Peaks are re-derived from the buffer here because `streamPeaks` decodes
+ * Peaks are re-derived from the buffer here because the peaks pass decodes
  * through mediabunny, which is exactly what cannot handle this track.
+ *
+ * `buffer` is either a real AudioBuffer (a cached copy the browser decoded) or
+ * the converter's own output as a `TranscodedPcm`. The second is published
+ * without ever becoming a whole-track float buffer: its bytes go into the Blob
+ * as they are, and only the segments that get played are expanded.
  */
 export function setTranscodedAudio(
   assetId: string,
@@ -697,18 +734,33 @@ export function setTranscodedAudio(
   buffer: AudioBuffer,
   { alsoPrimary = false }: { alsoPrimary?: boolean } = {},
 ): number[] {
-  const peaks = peaksFromBuffer(buffer);
   const key = audioKey(assetId, audioTrackIndex);
-  const channels: Float32Array<ArrayBuffer>[] = [];
-  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    channels.push(buffer.getChannelData(ch) as Float32Array<ArrayBuffer>);
+  let peaks: number[];
+  if (buffer instanceof TranscodedPcm) {
+    peaks = buffer.peaks();
+    transcodedSources.set(key, {
+      blob: new Blob([buffer.bytes as Uint8Array<ArrayBuffer>]),
+      layout: 's16-interleaved',
+      dataOffset: buffer.dataOffset,
+      sampleRate: buffer.sampleRate,
+      numberOfChannels: buffer.numberOfChannels,
+      length: buffer.length,
+    });
+  } else {
+    peaks = peaksFromPcm(buffer.getChannelData(0), buffer.length, buffer.sampleRate);
+    const channels: Float32Array<ArrayBuffer>[] = [];
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      channels.push(buffer.getChannelData(ch) as Float32Array<ArrayBuffer>);
+    }
+    transcodedSources.set(key, {
+      blob: new Blob(channels),
+      layout: 'f32-planar',
+      dataOffset: 0,
+      sampleRate: buffer.sampleRate,
+      numberOfChannels: buffer.numberOfChannels,
+      length: buffer.length,
+    });
   }
-  transcodedSources.set(key, {
-    blob: new Blob(channels),
-    sampleRate: buffer.sampleRate,
-    numberOfChannels: buffer.numberOfChannels,
-    length: buffer.length,
-  });
   // A clip that pins no track reads the cache under the "primary" key, which is
   // deliberately distinct from '#0'. When this IS the source's only track, the
   // two address the same sound: alias the primary onto this track, so such a
@@ -750,59 +802,18 @@ function sliceSegment(buffer: AudioBuffer, index: number): AudioSegment | null {
     sampleRate: buffer.sampleRate,
   });
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    target.copyToChannel(buffer.getChannelData(ch).subarray(from, from + frames), ch, 0);
+    // Asked for by range on the converter's output: its `getChannelData` would
+    // expand the whole channel to float just to have 30 s cut out of it.
+    const data =
+      buffer instanceof TranscodedPcm
+        ? buffer.readChannel(ch, from, frames)
+        : buffer.getChannelData(ch).subarray(from, from + frames);
+    target.copyToChannel(data, ch, 0);
   }
   return { buffer: target, startMs, index };
 }
 
-/** Same normalized envelope as `streamPeaks`, computed from an in-memory buffer. */
-function peaksFromBuffer(buffer: AudioBuffer): number[] {
-  const durationMs = (buffer.length / buffer.sampleRate) * 1000;
-  const bins = expectedPeakBins(durationMs);
-  const out = new Array<number>(bins).fill(0);
-  const data = buffer.getChannelData(0);
-  const stride = Math.max(1, Math.floor(data.length / bins / SAMPLES_PER_BIN));
-  for (let j = 0; j < data.length; j += stride) {
-    const bin = Math.floor((j / data.length) * bins);
-    if (bin < 0 || bin >= bins) continue;
-    const v = Math.abs(data[j]!);
-    if (v > out[bin]!) out[bin] = v;
-  }
-  return normalize(out);
-}
-
-/**
- * Samples read per bin. Decimating harder is cheaper but keeps missing the
- * actual peak inside the bin, which reads as a jittery envelope rather than a
- * smooth one.
- */
-const SAMPLES_PER_BIN = 64;
-
 const peaksPromises = new Map<string, Promise<number[] | null>>();
-
-/**
- * Peak resolution: 150 bins per second. The waveform interpolates between bins,
- * so this sets how much real detail exists rather than where stair-stepping
- * starts - but below ~100 bins/s the envelope visibly smooths away transients
- * at the zoom levels used for cutting on beats.
- *
- * The cap keeps hour-long footage from dominating the project file; peaks are
- * serialized (see `projectFile.ts`), rounded to 3 decimals by `normalize`.
- */
-export function expectedPeakBins(durationMs: number): number {
-  return Math.round(Math.min(200000, Math.max(200, (durationMs / 1000) * 150)));
-}
-
-/**
- * Scale an envelope to 0..1 in place, rounded to 3 decimals - full float
- * precision is invisible on a 64px-tall bar and triples the serialized size.
- */
-function normalize(out: number[]): number[] {
-  let max = 0;
-  for (const v of out) if (v > max) max = v;
-  if (max > 0) for (let i = 0; i < out.length; i++) out[i] = Math.round((out[i]! / max) * 1000) / 1000;
-  return out;
-}
 
 /** Normalized waveform peaks (0..1) across the asset's duration (memoized per track). */
 export function getPeaks(
@@ -812,15 +823,46 @@ export function getPeaks(
   const key = audioKey(asset.id, audioTrackIndex);
   let promise = peaksPromises.get(key);
   if (!promise) {
-    promise = streamPeaks(asset, audioTrackIndex, assetGeneration(asset.id)).catch(() => null);
+    promise = computePeaks(asset, audioTrackIndex, assetGeneration(asset.id)).catch(() => null);
     peaksPromises.set(key, promise);
   }
   return promise;
 }
 
 /**
- * Compute peaks by streaming decoded chunks - never materializes the full
- * AudioBuffer, so hour-long footage works without a 100s-of-MB allocation.
+ * One track's envelope: from the peaks worker when it can be had, from this
+ * thread otherwise.
+ *
+ * The worker is the normal path - the pass decodes the whole track, and has no
+ * business doing that where input is handled. The main-thread pass is kept as
+ * the fallback for every way the worker can come up empty: no Worker at all,
+ * a script that did not load, a crash, or a track it answered null for. That
+ * last case is retried here rather than believed because a null that is real
+ * (no such track, not decodable) is answered again in a few reads, while one
+ * that is the worker's own problem would otherwise be a waveform that silently
+ * never appears.
+ */
+async function computePeaks(
+  asset: MediaAsset,
+  audioTrackIndex: number | undefined,
+  generation: number,
+): Promise<number[] | null> {
+  if (!asset.hasAudio) return null;
+  let peaks: number[] | null = null;
+  try {
+    peaks = await requestWorkerPeaks(asset.id, asset.file, asset.durationMs, audioTrackIndex);
+  } catch {
+    // PeaksWorkerUnavailable: fall through to this thread.
+  }
+  // Disposed while the worker read: its answer is for a file nobody holds.
+  if (assetGeneration(asset.id) !== generation) return null;
+  return peaks ?? streamPeaks(asset, audioTrackIndex, generation);
+}
+
+/**
+ * The main-thread pass: compute peaks by streaming decoded chunks - never
+ * materializes the full AudioBuffer, so hour-long footage works without a
+ * 100s-of-MB allocation. Same envelope math as the worker (`PeakEnvelope`).
  */
 async function streamPeaks(
   asset: MediaAsset,
@@ -834,24 +876,14 @@ async function streamPeaks(
 
   const { AudioBufferSink } = await mediabunny();
   const sink = new AudioBufferSink(track);
-  const durationSec = asset.durationMs / 1000;
-  const bins = expectedPeakBins(asset.durationMs);
-  const out = new Array<number>(bins).fill(0);
+  const envelope = new PeakEnvelope(asset.durationMs);
 
   for await (const wrapped of sink.buffers()) {
     // Disposed mid-pass: stop reading through an Input that is gone.
     if (assetGeneration(asset.id) !== generation) return null;
-    const data = wrapped.buffer.getChannelData(0);
-    const sr = wrapped.buffer.sampleRate;
-    // Sampling every few frames is plenty for a visual envelope.
-    const stride = Math.max(1, Math.floor(((durationSec / bins) * sr) / SAMPLES_PER_BIN));
-    for (let j = 0; j < data.length; j += stride) {
-      const bin = Math.floor(((wrapped.timestamp + j / sr) / durationSec) * bins);
-      if (bin < 0 || bin >= bins) continue;
-      const v = Math.abs(data[j]!);
-      if (v > out[bin]!) out[bin] = v;
-    }
+    const { buffer } = wrapped;
+    envelope.add(buffer.getChannelData(0), buffer.length, wrapped.timestamp, buffer.sampleRate);
   }
 
-  return normalize(out);
+  return envelope.finish();
 }

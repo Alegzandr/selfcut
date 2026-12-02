@@ -190,6 +190,37 @@ function maskBBox(mask: ClipMask): { cx: number; cy: number; w: number; h: numbe
   return { cx: mask.x, cy: mask.y, w: mask.w, h: mask.h };
 }
 
+/**
+ * Longest the tracking loop runs before handing the thread back: half a frame
+ * at 60 Hz, so a pass in progress costs the UI at most a dropped frame now and
+ * then rather than a freeze.
+ */
+const YIELD_EVERY_MS = 8;
+
+/**
+ * Let the browser render and handle input before continuing.
+ *
+ * A resolved promise does not do this: its continuation is a microtask, which
+ * runs before the browser gets the thread back, so a loop "yielding" that way
+ * blocks exactly as if it never yielded. `scheduler.yield()` is the real thing
+ * and resumes ahead of other queued tasks; where it is missing (Safari), a
+ * MessageChannel hop is a macrotask without the 4 ms clamp nested timers get.
+ */
+export function yieldToMain(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  if (typeof MessageChannel === 'undefined') return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      // An open port keeps its channel alive: close it once it has fired.
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+}
+
 export interface TrackOptions {
   /** Timeline ms of the reference frame (motion is the identity there). */
   fromMs: number;
@@ -249,6 +280,7 @@ export async function trackMaskMotion(
 
   const localMs: number[] = [];
   let i = 0;
+  let lastYield = performance.now();
   for await (const wrapped of sink.canvasesAtTimestamps(stamps)) {
     if (signal?.aborted) return null;
     if (wrapped) {
@@ -259,8 +291,13 @@ export async function trackMaskMotion(
     }
     i++;
     onProgress(Math.min(1, i / stamps.length));
-    // Yield so the decode loop never locks the UI for long.
-    await Promise.resolve();
+    // Hand the thread back so the decode loop never locks the UI for long. By
+    // time rather than per frame: when frames arrive already decoded the loop
+    // runs back to back, and a task hop on each one would be most of its cost.
+    if (performance.now() - lastYield >= YIELD_EVERY_MS) {
+      await yieldToMain();
+      lastYield = performance.now();
+    }
   }
   if (localMs.length < 2) return null;
   const motion = tracker.motion;

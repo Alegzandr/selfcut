@@ -203,7 +203,7 @@ export function MediaLibrary() {
  */
 export function reconnectAssetViaPicker(assetId: string): void {
   openMediaPicker((files) => {
-    const file = files[0];
+    const [file] = files;
     if (file) void useStore.getState().reconnectAsset(assetId, file);
   });
 }

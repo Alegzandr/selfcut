@@ -75,15 +75,42 @@ const SVG_FALLBACK_W = 1920;
 const SVG_FALLBACK_H = 1080;
 
 /**
- * Rasterize an image file into an ImageBitmap. `createImageBitmap(blob)`
- * handles every raster format; SVG blobs are rejected by it (no intrinsic
- * bitmap), so they go through an <img> element instead - which also catches
- * any other format the direct path cannot decode. Throws if nothing can
- * decode the file.
+ * Whether a still can only be rasterized where there is a DOM.
+ *
+ * `createImageBitmap(blob)` decodes every raster format on any thread, but an
+ * SVG has no intrinsic bitmap: some engines refuse the blob outright and the
+ * others need an <img> element to lay it out, and neither exists in a worker.
+ * The export uses this to decide which stills it must rasterize on the main
+ * thread and which it can leave to the worker that draws them.
+ */
+export function needsDomRasterization(file: File): boolean {
+  return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+}
+
+/**
+ * Decode a raster image file into an ImageBitmap. Works on any thread.
+ *
+ * The one decode every consumer goes through - the preview, the probe, and
+ * each export worker - and deliberately called with no options: a still is
+ * only pixel-identical between the preview, the serial export and every slice
+ * of a parallel one if they all decode it the same way, and a resize or a
+ * colour-space option set in one place and not another is exactly how they
+ * would stop agreeing.
+ */
+export function decodeRasterImage(file: File): Promise<ImageBitmap> {
+  return createImageBitmap(file);
+}
+
+/**
+ * Rasterize an image file into an ImageBitmap, on the main thread.
+ * `decodeRasterImage` handles every raster format; SVG blobs are rejected by it
+ * (no intrinsic bitmap), so they go through an <img> element instead - which
+ * also catches any other format the direct path cannot decode. Throws if
+ * nothing can decode the file.
  */
 export async function decodeImageFile(file: File): Promise<ImageBitmap> {
   try {
-    return await createImageBitmap(file);
+    return await decodeRasterImage(file);
   } catch {
     return await decodeViaImageElement(file);
   }

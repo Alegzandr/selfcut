@@ -103,3 +103,32 @@ describe('computeVectorscope', () => {
     expect(grid.reduce((a, b) => a + b, 0)).toBe(4);
   });
 });
+
+describe('reused output buffers', () => {
+  // The scopes worker analyses twenty frames a second into the same arrays: a
+  // second frame must not inherit a single count from the first.
+  it('gives the same answer into a dirty buffer as into a fresh one', () => {
+    const first = rgba(4, 2, () => [255, 0, 0]);
+    const second = rgba(4, 2, (x) => [x * 60, 120, 30]);
+
+    const wave = computeWaveform(first, 4, 2, 'luma');
+    expect(computeWaveform(second, 4, 2, 'luma', wave)).toBe(wave);
+    expect(wave).toEqual(computeWaveform(second, 4, 2, 'luma'));
+
+    const vector = computeVectorscope(first, 32);
+    expect(computeVectorscope(second, 32, vector)).toBe(vector);
+    expect(vector).toEqual(computeVectorscope(second, 32));
+
+    const histogram = computeHistogram(first);
+    expect(computeHistogram(second, histogram)).toBe(histogram);
+    expect(histogram).toEqual(computeHistogram(second));
+  });
+
+  it('ignores a buffer of the wrong size rather than writing past it', () => {
+    const data = rgba(4, 2, () => [10, 20, 30]);
+    const wrong = new Uint32Array(8);
+    const grid = computeWaveform(data, 4, 2, 'r', wrong);
+    expect(grid).not.toBe(wrong);
+    expect(grid).toHaveLength(4 * SCOPE_LEVELS);
+  });
+});

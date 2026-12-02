@@ -31,9 +31,9 @@ import {
 import { count, endFrame, endSpan, perfEnabled, record, span } from '../perf/probe';
 import { syncLuts } from './colorPass';
 import { SCOPE_SAMPLE_WIDTH } from './scopes';
-import { hasScopeListeners, publishScopeFrame } from './scopeBus';
+import { hasScopeListeners, publishScopeFrame, scopeEpoch } from './scopeBus';
 import { renderPreviewFrame, subscribeRenderPreview } from '../export/renderPreviewBus';
-import { MixScheduler, audioMixDelta, outputLatencyS } from './audioMix';
+import { MIX_RELEASE_S, MixScheduler, audioMixDelta, outputLatencyS } from './audioMix';
 import { TrackLevels, hasLevelListeners, publishLevels } from './meterBus';
 
 /**
@@ -54,11 +54,23 @@ function ensureProjectFonts(project: Project): void {
 const PREVIEW_PAUSE_SETTLE_MS = 140;
 
 /**
+ * Step of the paused render scale between the playback rung and full size.
+ *
+ * The paused still is composited at the size the monitor shows it, and that
+ * size moves a pixel at a time while a panel is dragged or the camera zooms.
+ * Following it exactly would reallocate the canvas and every scratch surface
+ * behind it on each of those pixels; rounded UP to an eighth it is reallocated
+ * at most a handful of times across the whole range, and is never smaller
+ * than what is on screen.
+ */
+const PAUSED_SCALE_STEP = 1 / 8;
+
+/**
  * Shortest gap between two scope updates while playing (20 Hz).
  *
- * The scopes read the composited frame back from the GPU, which stalls the CPU
- * on the GPU. Twenty updates a second is well past what an eye can resolve on a
- * waveform and costs a fifth of what sixty did.
+ * Each update is a snapshot of the frame and an analysis of it in the scopes
+ * worker. Twenty a second is well past what an eye can resolve on a waveform
+ * and costs a fifth of what sixty would.
  */
 const SCOPE_MIN_INTERVAL_MS = 1000 / 20;
 
@@ -202,6 +214,10 @@ const AUDIO_PREFETCH_BEHIND_MS = 5_000;
 
 /** Shortest gap between two prefetch passes: it walks every clip too. */
 const AUDIO_PREFETCH_INTERVAL_MS = 250;
+/** Paused this long, the audio context is suspended; see `suspendIdleAudio`. */
+const AUDIO_IDLE_SUSPEND_MS = 10_000;
+/** How often the transport is advanced while the tab is hidden; see `onVisibility`. */
+const HIDDEN_TICK_MS = 250;
 
 interface TrackBus {
   /** Summing bus of the track's clips (post clip & track volume). */
@@ -275,17 +291,39 @@ export class PlaybackEngine {
   private unsubscribeFonts?: () => void;
   private unsubscribeRenderPreview?: () => void;
 
+  /**
+   * Project frame the last playing repaint drew, counted from the transport
+   * anchor in the direction of travel. -1 right after a (re)start, so the first
+   * pass always paints. See `playbackFrameTime`.
+   */
+  private playFrame = -1;
+
+  /**
+   * Layout width of the monitor canvas in CSS px, before the camera's zoom
+   * (a CSS transform, which a ResizeObserver does not see). Kept by the
+   * observer so the tick never has to ask the layout for it.
+   */
+  private cssWidth = 0;
+  private resizeObserver: ResizeObserver | null = null;
+
   /** Render scale the last painted frame used - a rung change alone forces a repaint. */
   private lastRenderScale = 0;
 
   /**
-   * Small offscreen the composited frame is downscaled into for the scopes, plus
-   * whether a scope was mounted last tick. Lazily created on first use, so a
-   * session that never opens the scopes panel never allocates it.
+   * The scope subscription the engine last repainted for (see `scopeEpoch`),
+   * and the state of the snapshot in flight: `scopePending` while one is being
+   * produced, `scopeStale` when the picture changed under it.
+   */
+  private lastScopeEpoch = 0;
+  private scopePending = false;
+  private scopeStale = false;
+  /**
+   * Fallback for a browser whose `createImageBitmap` cannot resize a canvas:
+   * the scratch the frame is downscaled into first. Never allocated otherwise.
    */
   private scopeCanvas: OffscreenCanvas | null = null;
   private scopeCtx: OffscreenCanvasRenderingContext2D | null = null;
-  private scopeActive = false;
+  private scopeNeedsScratch = false;
   /** performance.now() of the last frame-time change (drives the paused-still refine). */
   private lastFrameChangeAt = 0;
 
@@ -324,11 +362,17 @@ export class PlaybackEngine {
 
   /** Reused buffer of prewarm candidates, so the per-frame array is not garbage. */
   private prewarmScratch: { clip: MediaClip; asset: MediaAsset }[] = [];
+  /** When the transport last went idle, for `suspendIdleAudio`. 0 while playing. */
+  private pausedSince = 0;
+  /** Stand-in for rAF while the tab is hidden; see `onVisibility`. */
+  private hiddenTimer: number | null = null;
   /** The composition the last tick rendered, to notice a navigation. */
   private lastCompId: string | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext('2d')!;
+    // Opaque: every draw starts by filling the frame, so the browser never has
+    // to blend this canvas with what is behind it.
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     // High-quality resampling: scaled frames (crop/zoom/fit) look far cleaner
     // than the default 'low' bilinear pass.
     this.ctx.imageSmoothingEnabled = true;
@@ -351,7 +395,21 @@ export class PlaybackEngine {
     this.unsubscribeRenderPreview = subscribeRenderPreview(() => {
       this.videoDirty = true;
     });
+    // One layout read here, so the very first paused frame is already sized
+    // for the panel; the observer keeps it current from then on.
+    this.cssWidth = canvas.clientWidth;
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        const width = entries[entries.length - 1]?.contentRect.width;
+        // No dirty flag needed: a width that moves the paused scale changes
+        // `renderScale`, and the tick repaints on that alone.
+        if (width !== undefined) this.cssWidth = width;
+      });
+      this.resizeObserver.observe(canvas);
+    }
     this.raf = requestAnimationFrame(this.tick);
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.onVisibility();
   }
 
   dispose(): void {
@@ -359,7 +417,12 @@ export class PlaybackEngine {
     this.unsubscribeFonts?.();
     this.unsubscribeRenderPreview?.();
     cancelAnimationFrame(this.raf);
-    this.stopAudio();
+    this.resizeObserver?.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    if (this.hiddenTimer !== null) window.clearInterval(this.hiddenTimer);
+    this.audioCtx?.removeEventListener('statechange', this.onAudioState);
+    // No fade: the context is closed a few lines down, before a ramp could run.
+    this.stopAudio(true);
     for (const cursor of this.cursors.values()) cursor.dispose();
     this.cursors.clear();
     this.dropPrerolls();
@@ -388,8 +451,51 @@ export class PlaybackEngine {
       this.audioCtx = new AudioContext({ latencyHint: 'interactive' });
       this.masterGain = this.audioCtx.createGain();
       this.masterGain.connect(this.audioCtx.destination);
+      this.audioCtx.addEventListener('statechange', this.onAudioState);
     }
-    if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+    // Anything but running: Safari parks a context in 'interrupted' (a call, a
+    // trip to the background) and that is not 'suspended', so testing for the
+    // one state left the transport playing against a clock that never moved.
+    if (this.audioCtx.state !== 'running') void this.audioCtx.resume().catch(() => undefined);
+  }
+
+  /**
+   * The context stopped rendering under a running transport.
+   *
+   * `currentTime` is the playback clock, so a context that leaves 'running'
+   * freezes the playhead with `playing` still true and nothing to notice. Ask
+   * for it back; if the browser refuses (no user gesture left to spend), stop
+   * the transport so the button on screen tells the truth.
+   */
+  private onAudioState = (): void => {
+    const ctx = this.audioCtx;
+    if (!ctx || this.disposed || !this.wasPlaying) return;
+    if (ctx.state === 'running' || ctx.state === 'closed') return;
+    void ctx.resume().catch(() => {
+      if (!this.disposed && this.wasPlaying) useStore.getState().setPlaying(false);
+    });
+  };
+
+  /**
+   * Let the audio device go once the transport has been idle for a while.
+   *
+   * A running context keeps the output device open and its render thread
+   * waking up several hundred times a second, playing silence: battery on a
+   * laptop, a Bluetooth link held open, the "this tab is playing audio" device
+   * claim on a phone. `ensureAudio` resumes it on the next play, which is the
+   * same path the very first play of a session already takes.
+   */
+  private suspendIdleAudio(now: number): void {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    if (this.wasPlaying) {
+      this.pausedSince = 0;
+      return;
+    }
+    if (this.pausedSince === 0) this.pausedSince = now;
+    else if (now - this.pausedSince > AUDIO_IDLE_SUSPEND_MS && ctx.state === 'running') {
+      void ctx.suspend().catch(() => undefined);
+    }
   }
 
   /**
@@ -418,6 +524,8 @@ export class PlaybackEngine {
     this.anchorCtxTime = startCtx;
     this.anchorMediaMs = fromMs;
     this.rate = state.playbackRate;
+    // The frame grid is counted from the anchor, so a new anchor is a new grid.
+    this.playFrame = -1;
     this.mix = null;
     // Backwards: the picture runs, the sound does not. A buffer source plays
     // one way only, so reversed audio means reversed COPIES of every decoded
@@ -434,6 +542,9 @@ export class PlaybackEngine {
         fromMs,
         startCtx,
         this.rate,
+        // Faded out when it is replaced or stopped, and over well before the
+        // 30 ms lead the next schedule is anchored with.
+        MIX_RELEASE_S,
       );
     }
     // Zeroed so the first extension of the new schedule is never rate-limited.
@@ -550,9 +661,36 @@ export class PlaybackEngine {
     }
   }
 
-  private stopAudio(): void {
-    this.mix?.stop();
+  private stopAudio(immediate = false): void {
+    this.mix?.stop(immediate);
     this.mix = null;
+  }
+
+  /**
+   * The scale a settled, paused frame is composited at: full output size, or
+   * as much of it as the monitor can actually show.
+   *
+   * "Paused resolution = full" used to mean the export's size whatever the
+   * panel's: a 1920x1080 composite, with every scratch canvas behind it at
+   * that size too, for a picture drawn a few hundred CSS pixels wide. What is
+   * on screen is the canvas's layout width times the device pixel ratio times
+   * the camera zoom, and a backing store larger than that is resolution the
+   * browser throws away when it scales the canvas down. Never below the
+   * playback rung, so pausing can only ever sharpen the picture; and zooming
+   * in, a larger panel or a denser screen raise it again, up to full size,
+   * through the repaint a changed `renderScale` already forces.
+   */
+  private pausedScale(state: EditorState, rung: number): number {
+    if (rung >= 1) return 1;
+    const outputWidth = outputDimensions(state.project.aspectRatio).width;
+    const shown = this.cssWidth * (window.devicePixelRatio || 1) * state.previewView.zoom;
+    // The epsilon keeps a width that lands exactly on a step from being pushed
+    // to the next one by the division's rounding.
+    const steps = Math.ceil(shown / outputWidth / PAUSED_SCALE_STEP - 1e-6);
+    const needed = steps * PAUSED_SCALE_STEP;
+    // A canvas that is not laid out (width 0) or a nonsense reading falls back
+    // to the rung: there is nothing on screen to be sharp for.
+    return Math.min(1, Math.max(rung, Number.isFinite(needed) ? needed : rung));
   }
 
   private playbackTimeMs(state: EditorState): number {
@@ -567,8 +705,94 @@ export class PlaybackEngine {
     return state.currentTimeMs;
   }
 
+  /**
+   * One turn of the loop, and the promise that there will be another.
+   *
+   * Only `draw` used to be guarded, with the re-arm as the last statement of
+   * the body: a throw anywhere else - scheduling audio for a clip with a
+   * non-finite value in it, say - skipped it, and the preview stayed frozen
+   * until a reload. The re-arm now happens whatever the body did.
+   *
+   * Cancelled before it is requested because the loop has a second caller while
+   * the tab is hidden (see `onVisibility`), and two of them must not leave two
+   * rAF chains running once it is visible again.
+   */
+  /**
+   * The instant a PLAYING preview composites for transport time `tMs`: the
+   * project frame the transport has reached, not the tick's own timestamp.
+   *
+   * The loop runs at the display's refresh rate and the project at
+   * `PROJECT_FPS`. On a 120 or 144 Hz panel every tick used to be a new time,
+   * so every tick paid a full composite, a grade upload and a worker request
+   * per visible clip for an in-between frame the export will never contain.
+   * Snapped to the frame grid, the ticks between two project frames find the
+   * time unchanged and skip the repaint.
+   *
+   * The grid is counted from the transport anchor, in the direction of travel,
+   * so it works the same backwards, and the first frame of a playback is the
+   * very frame the paused preview was showing.
+   *
+   * A plain floor would stutter where the two rates match: on a 60 Hz display
+   * a tick lands about one frame after the previous one, and the audio clock
+   * it reads advances in steps of its own, so the floor repeats one frame and
+   * skips the next whenever the phase sits near a boundary. Hence the half
+   * frame of hysteresis: a tick that has not reached a new frame still steps
+   * to the next one once it is at least halfway there. The picture can lead
+   * the transport by half a frame at most (8 ms), and the long-run rate can
+   * never exceed the project's. `limitMs` is the edge the transport stops or
+   * wraps at, which that half frame of lead must not cross: the frame past a
+   * loop's out point may belong to another clip.
+   */
+  private playbackFrameTime(tMs: number, limitMs: number): number {
+    const dir = this.rate < 0 ? -1 : 1;
+    const elapsed = Math.max(0, ((tMs - this.anchorMediaMs) * dir) / FRAME_MS);
+    let frame = Math.floor(elapsed);
+    if (frame <= this.playFrame) {
+      const next = this.playFrame + 1;
+      const nextMs = this.anchorMediaMs + dir * next * FRAME_MS;
+      const inside = dir > 0 ? nextMs < limitMs : nextMs > limitMs;
+      frame = elapsed + 0.5 >= next && inside ? next : this.playFrame;
+    }
+    this.playFrame = frame;
+    return this.anchorMediaMs + dir * frame * FRAME_MS;
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
+    try {
+      this.step();
+    } catch (err) {
+      console.warn('[preview] tick failed:', err);
+    } finally {
+      if (!this.disposed) {
+        cancelAnimationFrame(this.raf);
+        this.raf = requestAnimationFrame(this.tick);
+      }
+    }
+  };
+
+  /**
+   * Keep the transport moving while the tab is hidden.
+   *
+   * rAF stops in a background tab, and the transport lives in the tick: the
+   * next window of audio is scheduled there, the loop wraps there, the end of
+   * the timeline stops playback there. Hidden, the sound ran out its scheduled
+   * twenty seconds and fell silent while the clock kept going, straight past a
+   * loop's out point. A timer is throttled to about one call a second in the
+   * background, which is plenty against a horizon that long.
+   */
+  private onVisibility = (): void => {
+    if (this.hiddenTimer !== null) {
+      window.clearInterval(this.hiddenTimer);
+      this.hiddenTimer = null;
+    }
+    if (this.disposed || document.visibilityState !== 'hidden') return;
+    this.hiddenTimer = window.setInterval(() => {
+      if (this.wasPlaying || useStore.getState().playing) this.tick();
+    }, HIDDEN_TICK_MS);
+  };
+
+  private step(): void {
     const frameStarted = span();
     const state = useStore.getState();
 
@@ -644,6 +868,9 @@ export class PlaybackEngine {
     }
 
     let t = state.currentTimeMs;
+    // Where the transport stops or wraps in its direction of travel, for the
+    // frame snapping below.
+    let travelLimitMs = 0;
     if (this.wasPlaying) {
       t = this.playbackTimeMs(state);
       const duration = compDurationMs(state.project, state.activeCompId);
@@ -668,6 +895,8 @@ export class PlaybackEngine {
         state.setPlaying(false);
       }
       state.setCurrentTimeFromEngine(t);
+      const armed = loop && loopEnd > loop.startMs ? loop : null;
+      travelLimitMs = this.rate > 0 ? (armed ? loopEnd : duration) : (armed?.startMs ?? 0);
     }
 
     // Audio is scheduled one window at a time and decoded a window ahead of
@@ -681,26 +910,36 @@ export class PlaybackEngine {
     // at that edge instead of the playhead's. Applied after the playback branch
     // so the transport clock (and `setCurrentTimeFromEngine`) stays untouched -
     // only what gets composited changes.
+    // The playhead above keeps the continuous time, so it glides at the
+    // display's rate; only the picture is snapped to the project's frames, and
+    // only while the transport runs. Paused, scrubbing or showing a trim edge,
+    // the frame asked for is exactly the one drawn.
     if (state.previewOverrideMs !== null) t = state.previewOverrideMs;
+    else if (this.wasPlaying && this.audioCtx) t = this.playbackFrameTime(t, travelLimitMs);
 
     // Preview resolution: composite at the chosen rung while playing. A rung
     // that still can't keep up is absorbed by frame dropping (audio is the
     // clock), so the picture never changes sharpness mid-playback. The paused
     // still refines to full resolution once the playhead settles (draft while
-    // scrubbing, sharp when it stops) - the Premiere "Paused Resolution = Full".
+    // scrubbing, sharp when it stops) - the Premiere "Paused Resolution = Full",
+    // with "full" capped at what the monitor can show (see `pausedScale`).
     // The scopes panel just opened (or was hidden): a paused preview draws once
     // and then idles, so force one repaint on the transition so the scope
     // populates immediately from the current still instead of staying empty.
-    const scopeActive = hasScopeListeners();
-    if (scopeActive !== this.scopeActive) {
-      this.scopeActive = scopeActive;
-      if (scopeActive) this.videoDirty = true;
+    // Tracked per subscription rather than as "is anyone listening": a panel
+    // that remounts between two ticks is a new, empty canvas all the same.
+    const epoch = scopeEpoch();
+    if (epoch !== this.lastScopeEpoch) {
+      this.lastScopeEpoch = epoch;
+      if (hasScopeListeners()) this.videoDirty = true;
     }
 
     const rung = PREVIEW_RESOLUTION_SCALE[state.previewResolution];
     const now = performance.now();
     const renderScale =
-      !this.wasPlaying && now - this.lastFrameChangeAt > PREVIEW_PAUSE_SETTLE_MS ? 1 : rung;
+      !this.wasPlaying && now - this.lastFrameChangeAt > PREVIEW_PAUSE_SETTLE_MS
+        ? this.pausedScale(state, rung)
+        : rung;
 
     this.schedulePrerolls(state, t, now);
 
@@ -723,7 +962,8 @@ export class PlaybackEngine {
         // Audio is the clock, so a frame the renderer could not keep up with is
         // simply never drawn. Counting the frames the timeline skipped over is
         // the only way that shows up as a number instead of as "it feels rough".
-        const skipped = Math.round((t - this.lastDrawnMs) / FRAME_MS) - 1;
+        // Absolute, so a reverse pass counts its skipped frames too.
+        const skipped = Math.round(Math.abs(t - this.lastDrawnMs) / FRAME_MS) - 1;
         if (skipped > 0) count('droppedFrames', skipped);
       }
       if (t !== this.lastDrawnMs) {
@@ -745,6 +985,7 @@ export class PlaybackEngine {
       endSpan('draw', drawStarted);
     }
     this.publishMeters();
+    this.suspendIdleAudio(now);
     endSpan('frame', frameStarted);
     // The gap between two ticks, which is the only number that includes what
     // this loop does NOT control: React reconciliation, garbage collection, the
@@ -755,8 +996,7 @@ export class PlaybackEngine {
       this.lastTickAt = frameStarted;
     }
     endFrame();
-    this.raf = requestAnimationFrame(this.tick);
-  };
+  }
 
   private draw(state: EditorState, tMs: number, scale: number): void {
     // A render in flight owns the picture. Showing the frame being encoded is
@@ -808,7 +1048,7 @@ export class PlaybackEngine {
 
     if (hasScopeListeners()) {
       const started = span();
-      this.publishScope(w, h);
+      this.publishScope();
       endSpan('scopes', started);
     }
   }
@@ -1134,50 +1374,98 @@ export class PlaybackEngine {
   }
 
   /**
-   * Downscale the freshly composited frame to a small RGBA buffer and hand it to
-   * the scopes panel. Reading back the full preview canvas (up to 1920×1080)
-   * every frame would be far too costly, so the frame is drawn once into a
-   * fixed-width scratch (≈256px) and only those pixels are read. Guarded by
+   * Feed the scopes, at a rate they can use rather than at the rate the picture
+   * changes. A waveform is a data display, not an animation: twenty updates a
+   * second is past the point where an eye can tell. While paused the snapshot
+   * is taken on the repaint itself, which is rare. Guarded by
    * `hasScopeListeners`, so nothing here runs while the panel is closed.
    */
-  /**
-   * Feed the scopes, at a rate they can use rather than at the rate the picture
-   * changes.
-   *
-   * Reading pixels back is the one operation in the loop that makes the CPU
-   * wait for the GPU, and it is not cheap: measured at 1.10 ms per frame on a
-   * 1080p preview, which is 80% of everything else the loop does put together.
-   * A waveform is a data display, not an animation - twenty updates a second is
-   * past the point where an eye can tell, and it hands back four fifths of that
-   * cost. While paused the readback happens on the repaint itself, which is rare.
-   */
-  private publishScope(w: number, h: number): void {
+  private publishScope(): void {
     if (this.wasPlaying) {
       const now = performance.now();
       if (now - this.lastScopeAt < SCOPE_MIN_INTERVAL_MS) return;
       this.lastScopeAt = now;
     }
+    this.captureScope();
+  }
+
+  /**
+   * Snapshot the composited frame, downscaled, and hand it to the scopes.
+   *
+   * This used to be a `getImageData`, the one call in the loop that makes the
+   * CPU wait for everything the GPU has queued for the canvas: measured at
+   * 1.10 ms per frame on a 1080p preview, 80% of everything else the loop does
+   * put together. `createImageBitmap` asks for the same pixels without waiting
+   * for them, and the bitmap goes to the scopes worker as it is, so the pixels
+   * never have to exist on this thread at all.
+   *
+   * One snapshot at a time: a new one is not started while the previous is in
+   * flight, or a GPU that is behind would be handed a queue of them. A frame
+   * that changed meanwhile is marked stale and snapshotted when the pending
+   * one lands, straight from the canvas, which always holds a complete frame.
+   * That is what keeps a paused preview, which repaints once, from leaving the
+   * scope on the frame before.
+   */
+  private captureScope(): void {
+    if (this.scopePending) {
+      this.scopeStale = true;
+      return;
+    }
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (w === 0 || h === 0) return;
     const sw = Math.min(SCOPE_SAMPLE_WIDTH, w);
     const sh = Math.max(1, Math.round((sw * h) / w));
+    this.scopeStale = false;
+    this.scopePending = true;
+    const scratch = this.scopeNeedsScratch;
+    let capture: Promise<ImageBitmap>;
+    try {
+      capture = scratch
+        ? this.captureScopeViaScratch(w, h, sw, sh)
+        : createImageBitmap(this.canvas, {
+            resizeWidth: sw,
+            resizeHeight: sh,
+            // Bilinear, like the `drawImage` this replaces.
+            resizeQuality: 'low',
+          });
+    } catch (err) {
+      capture = Promise.reject(err);
+    }
+    capture
+      .then(publishScopeFrame, () => {
+        // Refused with the resize options: downscale by hand from now on. A
+        // failure of that path too is just a scope update that did not happen.
+        if (!scratch) {
+          this.scopeNeedsScratch = true;
+          this.scopeStale = true;
+        }
+      })
+      .finally(() => {
+        this.scopePending = false;
+        if (this.scopeStale && !this.disposed && hasScopeListeners()) this.captureScope();
+      });
+  }
+
+  /** The snapshot for a browser that cannot resize in `createImageBitmap`. */
+  private captureScopeViaScratch(
+    w: number,
+    h: number,
+    sw: number,
+    sh: number,
+  ): Promise<ImageBitmap> {
     if (!this.scopeCanvas) {
       this.scopeCanvas = new OffscreenCanvas(sw, sh);
-      this.scopeCtx = this.scopeCanvas.getContext('2d', { willReadFrequently: true });
+      this.scopeCtx = this.scopeCanvas.getContext('2d');
     }
     const ctx = this.scopeCtx;
-    if (!ctx) return;
+    if (!ctx) return Promise.reject(new Error('no 2D context for the scope scratch'));
     if (this.scopeCanvas.width !== sw || this.scopeCanvas.height !== sh) {
       this.scopeCanvas.width = sw;
       this.scopeCanvas.height = sh;
     }
-    const downscaleStarted = span();
     ctx.drawImage(this.canvas, 0, 0, w, h, 0, 0, sw, sh);
-    endSpan('scopeDownscale', downscaleStarted);
-    // The stall: everything the GPU has queued for this canvas has to finish
-    // before these bytes exist.
-    const readStarted = span();
-    const img = ctx.getImageData(0, 0, sw, sh);
-    endSpan('scopeReadback', readStarted);
-    publishScopeFrame({ data: img.data, width: sw, height: sh });
+    return createImageBitmap(this.scopeCanvas);
   }
 
   /** Feed the track header meters (peak per track) while audio is playing. */

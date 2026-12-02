@@ -14,8 +14,10 @@ import { useStore } from "./store/store";
 import { initPersistence } from "./lib/persistence";
 import { saveProjectFile, unbindProjectFile } from "./lib/projectFile";
 import { HEALTHY, getSaveHealth, subscribeSaveHealth } from "./lib/saveHealth";
-import { openFolderPicker, openMediaPicker } from "./ui/mediaPicker";
+import { filesFromDrop, openFolderPicker, openMediaPicker } from "./ui/mediaPicker";
 import { grantStorageFolderAccess } from "./ui/storageFolderActions";
+import { allowLinkedAccess, grantLinkedFolder } from "./ui/linkedFileActions";
+import { getLockedLinks, subscribeLockedLinks } from "./lib/linkedFiles";
 import { useStorageFolder } from "./ui/StorageLocation";
 import { MenuBar } from "./ui/MenuBar";
 import { TopBar } from "./ui/TopBar";
@@ -51,29 +53,53 @@ const PREVIEW_FRAC_KEY = "selfcut.previewFrac";
 const DEFAULT_PREVIEW_FRAC = 0.42;
 
 /** Draggable horizontal divider: resize the preview/timeline split (desktop). */
-function SplitHandle({ onFrac }: { onFrac: (frac: number) => void }) {
+function SplitHandle({ onFrac }: { onFrac: (frac: number, commit: boolean) => void }) {
   const { t } = useTranslation();
-  const dragging = useRef(false);
+  // Top edge of the preview row, read once per drag: what sits above it (menu
+  // bar, top bar, any banner) is not a constant, and a guessed offset parks the
+  // divider that far from the pointer.
+  const rowTop = useRef<number | null>(null);
+  const fracAt = (clientY: number) => (clientY - (rowTop.current ?? 0)) / window.innerHeight;
   return (
     <div
       className="group relative z-10 -my-1 h-2 flex-none cursor-row-resize touch-none"
       title={t("app.split.handle")}
       onPointerDown={(e) => {
-        dragging.current = true;
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        const row = e.currentTarget.previousElementSibling;
+        rowTop.current = row ? row.getBoundingClientRect().top : 0;
+        e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (!dragging.current) return;
-        // TopBar is 48px tall; the fraction is over the full viewport height.
-        onFrac((e.clientY - 48) / window.innerHeight);
+        if (rowTop.current === null) return;
+        onFrac(fracAt(e.clientY), false);
       }}
-      onPointerUp={() => (dragging.current = false)}
-      onPointerCancel={() => (dragging.current = false)}
-      onDoubleClick={() => onFrac(DEFAULT_PREVIEW_FRAC)}
+      onPointerUp={(e) => {
+        if (rowTop.current === null) return;
+        onFrac(fracAt(e.clientY), true);
+        rowTop.current = null;
+      }}
+      onPointerCancel={() => (rowTop.current = null)}
+      onDoubleClick={() => onFrac(DEFAULT_PREVIEW_FRAC, true)}
     >
       <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-zinc-800 transition-colors group-hover:h-1 group-hover:bg-brand-500/60" />
     </div>
   );
+}
+
+/** localStorage that cannot throw: private modes and a full quota both do. */
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writePref(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* the preference just will not persist */
+  }
 }
 
 export default function App() {
@@ -86,13 +112,15 @@ export default function App() {
   const droppingOnTimeline = useStore((s) => s.dropPreview !== null);
   const coarse = useIsCoarsePointer();
   const [previewFrac, setPreviewFrac] = useState(() => {
-    const stored = Number(localStorage.getItem(PREVIEW_FRAC_KEY));
+    const stored = Number(readPref(PREVIEW_FRAC_KEY));
     return stored >= 0.2 && stored <= 0.65 ? stored : DEFAULT_PREVIEW_FRAC;
   });
-  const applyPreviewFrac = (frac: number) => {
+  // Stored once the drag ends, not on every pointermove: a synchronous storage
+  // write per move is work on the one thread the drag needs free.
+  const applyPreviewFrac = (frac: number, commit: boolean) => {
     const clamped = Math.min(0.65, Math.max(0.2, frac));
     setPreviewFrac(clamped);
-    localStorage.setItem(PREVIEW_FRAC_KEY, String(clamped));
+    if (commit) writePref(PREVIEW_FRAC_KEY, String(clamped));
   };
 
   useEditorHotkeys();
@@ -132,7 +160,11 @@ export default function App() {
         // twice.
         if (e.isDefaultPrevented()) return;
         e.preventDefault();
-        if (e.dataTransfer.files.length) void importFiles(e.dataTransfer.files);
+        if (e.dataTransfer.files.length) {
+          // Called here, synchronously: the handles of dropped files can only
+          // be asked for while the event is being dispatched.
+          void filesFromDrop(e.dataTransfer).then((files) => importFiles(files));
+        }
       }}
     >
       {!coarse && <MenuBar />}
@@ -140,6 +172,7 @@ export default function App() {
       <SoftwareRenderingBanner />
       <SaveFailureBanner />
       <StorageFolderBanner />
+      <LinkedAccessBanner />
       <DisconnectedBanner />
       <div
         className="flex flex-none border-b border-hair"
@@ -209,7 +242,7 @@ function SoftwareRenderingBanner() {
   const { t } = useTranslation();
   // Probed once per session: the renderer cannot change while the page lives.
   const [software] = useState(() => {
-    if (localStorage.getItem(GPU_WARNING_KEY) === "1") return false;
+    if (readPref(GPU_WARNING_KEY) === "1") return false;
     return isSoftwareRendering();
   });
   const [dismissed, setDismissed] = useState(false);
@@ -224,7 +257,7 @@ function SoftwareRenderingBanner() {
         title={t("gpu.dismiss")}
         aria-label={t("gpu.dismiss")}
         onClick={() => {
-          localStorage.setItem(GPU_WARNING_KEY, "1");
+          writePref(GPU_WARNING_KEY, "1");
           setDismissed(true);
         }}
       >
@@ -310,6 +343,48 @@ function StorageFolderBanner() {
 }
 
 /**
+ * Linked-media access: shown when the library references original files the
+ * browser will not let this session read until the user says so again.
+ *
+ * Nothing is missing here, which is why it is not the disconnected banner
+ * below: the files are where they were, and one click reopens them. The
+ * second button grants a whole folder instead, so that the loose files in it
+ * stop needing a permission each.
+ */
+function LinkedAccessBanner() {
+  const { t } = useTranslation();
+  const assets = useStore((s) => s.assets);
+  const locked = useSyncExternalStore(subscribeLockedLinks, getLockedLinks, getLockedLinks);
+  const waiting = Object.values(assets).filter((a) => a.disconnected && locked.has(a.id));
+  if (waiting.length === 0) return null;
+
+  return (
+    <div
+      role="status"
+      className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+    >
+      <LockClosedIcon className="h-4 w-4 flex-none text-amber-300" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        {t("restore.linked.needsAccess", { count: waiting.length })}
+      </span>
+      <button
+        className="flex-none rounded bg-amber-400/20 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
+        onClick={() => void allowLinkedAccess()}
+      >
+        {t("storage.folder.allow")}
+      </button>
+      <button
+        className="flex-none rounded bg-amber-400/20 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
+        onClick={() => void grantLinkedFolder()}
+        title={t("restore.linked.grantFolderHint")}
+      >
+        {t("restore.linked.grantFolder")}
+      </button>
+    </div>
+  );
+}
+
+/**
  * Restore warning: shown when a reopened session has assets whose source file
  * can no longer be read. Offers to reconnect the files in bulk (matched by
  * name) or to start a fresh project.
@@ -320,14 +395,20 @@ function DisconnectedBanner() {
   // array straight from the selector would make Zustand loop (new ref each run).
   const assets = useStore((s) => s.assets);
   const folder = useStorageFolder();
-  const disconnected = Object.values(assets).filter((a) => a.disconnected);
+  const locked = useSyncExternalStore(subscribeLockedLinks, getLockedLinks, getLockedLinks);
+  // A linked source waiting on its permission is not lost, and the banner
+  // above is the one that speaks for it.
+  const disconnected = Object.values(assets).filter((a) => a.disconnected && !locked.has(a.id));
   if (disconnected.length === 0) return null;
   // While the storage folder is waiting on its permission, the disconnected
   // assets are its: the banner above resolves them in one click, and offering
   // a file picker for the same files would only have them copied in twice.
   if (folder.handle && folder.access !== "granted") return null;
 
-  const reconnectFrom = (open: typeof openMediaPicker) => () => {
+  // Only the names being looked for: a folder pick walks the whole tree, and
+  // must not open every file in it to find three.
+  const names = new Set(disconnected.map((a) => a.file.name));
+  const reconnectFrom = (open: typeof openFolderPicker) => () => {
     open((files) => {
       const { reconnectAsset } = useStore.getState();
       // Match each picked file back to a disconnected asset by file name.
@@ -339,7 +420,7 @@ function DisconnectedBanner() {
           byName.delete(file.name);
         }
       }
-    });
+    }, (name) => names.has(name));
   };
 
   return (

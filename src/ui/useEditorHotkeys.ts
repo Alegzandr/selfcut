@@ -172,6 +172,24 @@ function parentCompId(s: EditorState): string | null {
   return trail[trail.length - 2]?.compId ?? null;
 }
 
+/**
+ * The key a shortcut is matched on.
+ *
+ * `e.key` wherever it is a Latin letter, so AZERTY and Dvorak keep their own
+ * positions: Ctrl+Z is the key labelled Z. But on a Cyrillic, Greek, Hebrew or
+ * Arabic layout, and under a Kana or Hangul input mode, that same press reports
+ * a letter no binding is written in - every shortcut went dead, and Ctrl+S fell
+ * through to the browser's "Save page as". There the physical key is the only
+ * thing left to go by, and it is what every desktop editor falls back to.
+ */
+export function shortcutKey(e: Pick<KeyboardEvent, 'key' | 'code'>): string {
+  const key = e.key.toLowerCase();
+  const typesNonLatin = key.length === 1 ? key.charCodeAt(0) > 0x7f : key === 'process';
+  if (!typesNonLatin) return key;
+  const physical = /^Key([A-Z])$/.exec(e.code);
+  return physical ? physical[1]!.toLowerCase() : key;
+}
+
 export function useEditorHotkeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -254,7 +272,7 @@ export function useEditorHotkeys() {
       }
 
       if (mod) {
-        switch (e.key.toLowerCase()) {
+        switch (shortcutKey(e)) {
           case 'z':
             e.preventDefault();
             if (e.shiftKey) s.redo();
@@ -472,7 +490,7 @@ export function useEditorHotkeys() {
       // splits, a held L must not shoot the shuttle rate to 8x.
       if (e.repeat) return;
 
-      switch (e.key.toLowerCase()) {
+      switch (shortcutKey(e)) {
         // Razor. Three keys for one action on purpose: S is the Vegas binding
         // this editor grew up with, C is Premiere's and B is Resolve's. Someone
         // arriving from either reaches for a blade key and finds one.

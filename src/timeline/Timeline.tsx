@@ -23,6 +23,8 @@ import { ResizeHandle } from '../ui/ResizeHandle';
 import { clipEndMs } from '../store/store';
 import { clamp } from '../lib/time';
 import { useImport } from '../ui/useImport';
+import { MEDIA_ACCEPT, openMediaPicker } from '../ui/mediaPicker';
+import { linkingActive } from '../lib/linkedFiles';
 import { useIsCoarsePointer } from '../lib/device';
 import { useTimelineWheel } from './hooks/useTimelineWheel';
 import { usePinchZoom } from './hooks/usePinchZoom';
@@ -273,9 +275,17 @@ export function Timeline() {
           {t('timeline.dropzone.choose')}
           <input
             type="file"
-            accept="video/*,audio/*,.srt,.vtt"
+            accept={MEDIA_ACCEPT}
             multiple
             className="hidden"
+            onClick={(e) => {
+              // While linking, the dialog that hands out file handles replaces
+              // the input's own, so this first import references the originals
+              // like any other. The input stays for every other browser.
+              if (!linkingActive()) return;
+              e.preventDefault();
+              openMediaPicker((files) => void importFiles(files, { placeOnTimeline: true }));
+            }}
             onChange={(e) => {
               // The empty-project dropzone builds a first cut: these files go
               // onto the timeline, unlike an import from the media library.

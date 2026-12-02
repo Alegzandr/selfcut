@@ -63,7 +63,8 @@ export const SETTINGS_STORE = 'settings';
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 export function db(): Promise<IDBDatabase> {
-  dbPromise ??= new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  const opened: Promise<IDBDatabase> = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (event) => {
       const d = req.result;
@@ -103,10 +104,36 @@ export function db(): Promise<IDBDatabase> {
         if (!d.objectStoreNames.contains(store)) d.createObjectStore(store);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const d = req.result;
+      // Another tab, running a newer build, is asking to upgrade the schema. Its
+      // `open` stays blocked for as long as this connection exists, which on a
+      // tab left open overnight means the new editor never starts. Stepping
+      // aside is the only thing an old connection can usefully do; this tab's
+      // next write reopens and fails loudly through the save-health banner
+      // instead of the new tab hanging silently.
+      d.onversionchange = () => {
+        d.close();
+        if (dbPromise === opened) dbPromise = null;
+      };
+      // The browser closed it from under us (storage cleared from the settings
+      // page, a corrupted backing store). The handle is dead for good, so the
+      // memo must not keep handing it out.
+      d.onclose = () => {
+        if (dbPromise === opened) dbPromise = null;
+      };
+      resolve(d);
+    };
+    req.onerror = () => {
+      // Not memoised: a failed open (a transient quota or lock error at
+      // startup) would otherwise fail every later read and write of the session
+      // without ever trying again.
+      if (dbPromise === opened) dbPromise = null;
+      reject(req.error);
+    };
   });
-  return dbPromise;
+  dbPromise = opened;
+  return opened;
 }
 
 /**

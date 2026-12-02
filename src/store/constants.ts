@@ -42,6 +42,13 @@ export const PREVIEW_BACKGROUND_KEY = 'selfcut.previewBackground';
 /** localStorage key for the id of the project to reopen on the next startup. */
 export const CURRENT_PROJECT_KEY = 'selfcut.currentProjectId';
 
+/**
+ * localStorage key for how imported media is stored: `link` (reference the
+ * original file in place) or `copy`. Absent until the user chooses; see
+ * `resolveStorageMode` in lib/linkedFiles.ts for the default.
+ */
+export const STORAGE_MODE_KEY = 'selfcut.storageMode';
+
 /** localStorage key for the persisted master preview volume (monitoring only). */
 export const PREVIEW_VOLUME_KEY = 'selfcut.previewVolume';
 
