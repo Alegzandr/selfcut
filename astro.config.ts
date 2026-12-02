@@ -86,6 +86,14 @@ export default defineConfig({
     worker: {
       format: 'es',
     },
+    server: {
+      watch: {
+        // Agent worktrees are whole checkouts of this repository living under
+        // the project root. Watched, every file an agent saves there reloads
+        // the page being worked on (or tested) here.
+        ignored: ['**/.claude/**'],
+      },
+    },
     optimizeDeps: {
       // ffmpeg.wasm locates its worker with `new URL('./worker.js', import.meta.url)`.
       // Dep pre-bundling flattens the package into a single chunk, so that URL points
