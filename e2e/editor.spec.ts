@@ -165,6 +165,12 @@ test('the project survives a reload via IndexedDB', async ({ page }) => {
  * the files for good.
  */
 test('media imported into the library alone survives a reload', async ({ page }) => {
+  // The library's own import button opens `showOpenFilePicker` while media is
+  // linked to its originals, which is the default in Chromium, and that dialog
+  // raises no `filechooser` event for a test to answer. Copy mode keeps the
+  // button on the `<input>` this spec drives; what it checks, a library that
+  // survives a reload, does not depend on how the bytes are stored.
+  await page.addInitScript(() => localStorage.setItem('selfcut.storageMode', 'copy'));
   await page.goto(EDITOR_URL);
 
   const chooser = page.waitForEvent('filechooser');

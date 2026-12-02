@@ -14,8 +14,10 @@ import { useStore } from "./store/store";
 import { initPersistence } from "./lib/persistence";
 import { saveProjectFile, unbindProjectFile } from "./lib/projectFile";
 import { HEALTHY, getSaveHealth, subscribeSaveHealth } from "./lib/saveHealth";
-import { openFolderPicker, openMediaPicker } from "./ui/mediaPicker";
+import { filesFromDrop, openFolderPicker, openMediaPicker } from "./ui/mediaPicker";
 import { grantStorageFolderAccess } from "./ui/storageFolderActions";
+import { allowLinkedAccess, grantLinkedFolder } from "./ui/linkedFileActions";
+import { getLockedLinks, subscribeLockedLinks } from "./lib/linkedFiles";
 import { useStorageFolder } from "./ui/StorageLocation";
 import { MenuBar } from "./ui/MenuBar";
 import { TopBar } from "./ui/TopBar";
@@ -158,7 +160,11 @@ export default function App() {
         // twice.
         if (e.isDefaultPrevented()) return;
         e.preventDefault();
-        if (e.dataTransfer.files.length) void importFiles(e.dataTransfer.files);
+        if (e.dataTransfer.files.length) {
+          // Called here, synchronously: the handles of dropped files can only
+          // be asked for while the event is being dispatched.
+          void filesFromDrop(e.dataTransfer).then((files) => importFiles(files));
+        }
       }}
     >
       {!coarse && <MenuBar />}
@@ -166,6 +172,7 @@ export default function App() {
       <SoftwareRenderingBanner />
       <SaveFailureBanner />
       <StorageFolderBanner />
+      <LinkedAccessBanner />
       <DisconnectedBanner />
       <div
         className="flex flex-none border-b border-hair"
@@ -336,6 +343,48 @@ function StorageFolderBanner() {
 }
 
 /**
+ * Linked-media access: shown when the library references original files the
+ * browser will not let this session read until the user says so again.
+ *
+ * Nothing is missing here, which is why it is not the disconnected banner
+ * below: the files are where they were, and one click reopens them. The
+ * second button grants a whole folder instead, so that the loose files in it
+ * stop needing a permission each.
+ */
+function LinkedAccessBanner() {
+  const { t } = useTranslation();
+  const assets = useStore((s) => s.assets);
+  const locked = useSyncExternalStore(subscribeLockedLinks, getLockedLinks, getLockedLinks);
+  const waiting = Object.values(assets).filter((a) => a.disconnected && locked.has(a.id));
+  if (waiting.length === 0) return null;
+
+  return (
+    <div
+      role="status"
+      className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+    >
+      <LockClosedIcon className="h-4 w-4 flex-none text-amber-300" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        {t("restore.linked.needsAccess", { count: waiting.length })}
+      </span>
+      <button
+        className="flex-none rounded bg-amber-400/20 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
+        onClick={() => void allowLinkedAccess()}
+      >
+        {t("storage.folder.allow")}
+      </button>
+      <button
+        className="flex-none rounded bg-amber-400/20 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
+        onClick={() => void grantLinkedFolder()}
+        title={t("restore.linked.grantFolderHint")}
+      >
+        {t("restore.linked.grantFolder")}
+      </button>
+    </div>
+  );
+}
+
+/**
  * Restore warning: shown when a reopened session has assets whose source file
  * can no longer be read. Offers to reconnect the files in bulk (matched by
  * name) or to start a fresh project.
@@ -346,14 +395,20 @@ function DisconnectedBanner() {
   // array straight from the selector would make Zustand loop (new ref each run).
   const assets = useStore((s) => s.assets);
   const folder = useStorageFolder();
-  const disconnected = Object.values(assets).filter((a) => a.disconnected);
+  const locked = useSyncExternalStore(subscribeLockedLinks, getLockedLinks, getLockedLinks);
+  // A linked source waiting on its permission is not lost, and the banner
+  // above is the one that speaks for it.
+  const disconnected = Object.values(assets).filter((a) => a.disconnected && !locked.has(a.id));
   if (disconnected.length === 0) return null;
   // While the storage folder is waiting on its permission, the disconnected
   // assets are its: the banner above resolves them in one click, and offering
   // a file picker for the same files would only have them copied in twice.
   if (folder.handle && folder.access !== "granted") return null;
 
-  const reconnectFrom = (open: typeof openMediaPicker) => () => {
+  // Only the names being looked for: a folder pick walks the whole tree, and
+  // must not open every file in it to find three.
+  const names = new Set(disconnected.map((a) => a.file.name));
+  const reconnectFrom = (open: typeof openFolderPicker) => () => {
     open((files) => {
       const { reconnectAsset } = useStore.getState();
       // Match each picked file back to a disconnected asset by file name.
@@ -365,7 +420,7 @@ function DisconnectedBanner() {
           byName.delete(file.name);
         }
       }
-    });
+    }, (name) => names.has(name));
   };
 
   return (

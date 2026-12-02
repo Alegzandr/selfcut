@@ -44,7 +44,11 @@ export interface FolderFileRef {
 
 export function isFolderFileRef(value: unknown): value is FolderFileRef {
   if (typeof value !== 'object' || value === null) return false;
-  const ref = value as FolderFileRef;
+  const ref = value as FolderFileRef & { linked?: unknown; handle?: unknown };
+  // A record that carries a link's marks is never a folder copy: everything
+  // that takes a FolderFileRef may delete the file it names, and a link names
+  // one of the user's originals (see lib/linkedFiles.ts).
+  if (ref.linked !== undefined || ref.handle !== undefined) return false;
   return (
     ref.folder === true &&
     typeof ref.path === 'string' &&

@@ -30,7 +30,12 @@ import { deleteFolderLibrary, suspendPersistence } from './persistence';
  *
  * What this deliberately does NOT touch: the files the user imported from. The
  * library keeps its own copies (in the browser or in the storage folder), so a
- * cleared library leaves every original exactly where it was. The COOP service
+ * cleared library leaves every original exactly where it was. That holds for
+ * linked media too (lib/linkedFiles.ts), where there is no copy at all: a link
+ * and its access roots are records in the database, they go with it, and the
+ * files they pointed at are never opened for anything but reading. The only
+ * directory this erase deletes from is the storage folder, and only the files
+ * a FolderFileRef names. The COOP service
  * worker stays registered as well - it is
  * what makes the page cross-origin isolated, and removing it would break
  * multithreaded decoding on the reload rather than free anything.

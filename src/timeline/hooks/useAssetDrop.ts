@@ -20,6 +20,7 @@ import { collectSnapPoints, snapMove, snapTime } from '../snapping';
 import { draggedAssetId, draggedComp, setDraggedAssetId, setDraggedComp } from '../dragSource';
 import { findComp, tracksDurationMs } from '../../model';
 import { useImport } from '../../ui/useImport';
+import { filesFromDrop } from '../../ui/mediaPicker';
 import type { Track } from '../../types';
 
 /** True when the drag sits below the last track row: dropping there makes a new track. */
@@ -254,10 +255,13 @@ export function useAssetDrop() {
     if (e.dataTransfer.files.length === 0) return;
     e.preventDefault();
     const { startMs, trackId } = resolveDrop(e, 'video', null);
-    void importFiles(e.dataTransfer.files, {
-      placeOnTimeline: true,
-      at: { ms: startMs, trackId },
-    });
+    // Synchronously, like the app-level dropzone: see `filesFromDrop`.
+    void filesFromDrop(e.dataTransfer).then((files) =>
+      importFiles(files, {
+        placeOnTimeline: true,
+        at: { ms: startMs, trackId },
+      }),
+    );
   };
 
   return { onAssetDragOver, onAssetDragLeave, onAssetDrop, newTrackDragOver };

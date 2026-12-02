@@ -12,6 +12,13 @@ import {
   moveBrowserFilesToFolder,
   revertStorageFolder,
 } from './storageFolderActions';
+import {
+  linkingSupported,
+  setStorageMode,
+  storageMode,
+  subscribeStorageMode,
+  type StorageMode,
+} from '../lib/linkedFiles';
 import { Row, ROW_BUTTON_CLASS } from './preferenceRows';
 
 /**
@@ -70,6 +77,40 @@ export function useStorageLocation(): StorageLocationModel {
     grant: () => void grantStorageFolderAccess(),
     moveRest: () => void moveBrowserFilesToFolder(setProgress),
   };
+}
+
+/**
+ * The storage-mode preference: whether an import references the original file
+ * in place or keeps a copy of it in the library. Sits above the location row
+ * because it decides whether that location receives anything at all. Only
+ * where the browser can link; elsewhere there is one mode and nothing to pick.
+ */
+export function StorageModeRow({ selectClass }: { selectClass: string }) {
+  const { t } = useTranslation();
+  const mode = useSyncExternalStore(subscribeStorageMode, storageMode, storageMode);
+  if (!linkingSupported()) return null;
+  return (
+    <Row label={t('preferences.data.mode')}>
+      <select
+        className={selectClass}
+        aria-label={t('preferences.data.mode')}
+        value={mode}
+        onChange={(e) => setStorageMode(e.target.value as StorageMode)}
+      >
+        <option value="link">{t('preferences.data.mode.link')}</option>
+        <option value="copy">{t('preferences.data.mode.copy')}</option>
+      </select>
+    </Row>
+  );
+}
+
+/** The note under the rows that says what the two modes mean. */
+export function StorageModeNote() {
+  const { t } = useTranslation();
+  if (!linkingSupported()) return null;
+  return (
+    <p className="mt-3 text-2xs leading-relaxed text-zinc-500">{t('preferences.data.mode.hint')}</p>
+  );
 }
 
 /** The row itself: the current location and the buttons that change it. */

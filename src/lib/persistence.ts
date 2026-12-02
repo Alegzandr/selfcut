@@ -27,6 +27,21 @@ import {
   writeFolderFile,
   type FolderFileRef,
 } from './storageFolder';
+import {
+  accessRoot,
+  addAccessRoot,
+  isLinkedFileRef,
+  linkRecordFor,
+  linkSourceOf,
+  loadAccessRoots,
+  openLinkedFile,
+  pruneAccessRoots,
+  requestReadAccess,
+  setLinkLocked,
+  type LinkedFileRef,
+  type ReadOnlyDirectoryHandle,
+  type ReadOnlyFileHandle,
+} from './linkedFiles';
 import { t } from '../i18n';
 import { reportSaveFailed, reportSaveOk } from './saveHealth';
 
@@ -65,6 +80,12 @@ function reportSaveSuccess(): void {
  * record, so a library imported before the folder was chosen, or while its
  * access was pending, is still whole - and can be moved over later.
  *
+ * The third kind is a `LinkedFileRef` (lib/linkedFiles.ts): a handle on the
+ * user's ORIGINAL file, with no copy anywhere. It is a different type from
+ * the folder record on purpose. Everything below that deletes a file takes a
+ * `FolderFileRef`, so a link cannot reach it: removing a linked asset, its
+ * project or the whole database only ever removes the link's record.
+ *
  * When the project JSON is actually written is decided by `saveSchedule.ts`.
  */
 
@@ -96,6 +117,14 @@ const persistedFiles = new Map<string, File>();
  */
 const persistedRefs = new Map<string, FolderFileRef>();
 
+/**
+ * Ids whose record in FILES_STORE is a link to an original. Two uses: a
+ * placeholder standing in for a link that is waiting on its permission must
+ * not be written over the record, and nothing else needs to know more than
+ * "this id is a link" - the record itself is read when the handle is wanted.
+ */
+const persistedLinks = new Set<string>();
+
 /** True while the folder is there and this session may touch it. */
 function folderReachable(): FileSystemDirectoryHandle | null {
   const { handle, access } = getStorageFolder();
@@ -109,8 +138,39 @@ async function removeFromFolder(refs: readonly FolderFileRef[]): Promise<void> {
   for (const ref of refs) await removeFolderFile(dir, ref);
 }
 
+/**
+ * A folder copy the asset stopped pointing at, with the link that replaced it
+ * when one did.
+ */
+type StaleCopy = { ref: FolderFileRef; replacedBy: ReadOnlyFileHandle | null };
+
+/**
+ * Delete the copies a relink left behind. One case is spared: the asset was
+ * relinked to a link on that very file, picked out of the storage folder by
+ * hand. Deleting it then would delete the only bytes the asset has.
+ */
+async function removeStaleCopies(stale: readonly StaleCopy[]): Promise<void> {
+  const dir = stale.length > 0 ? folderReachable() : null;
+  if (!dir) return;
+  for (const { ref, replacedBy } of stale) {
+    if (replacedBy) {
+      const same = await dir
+        .getFileHandle(ref.path)
+        .then((copy) => replacedBy.isSameEntry(copy))
+        .catch(() => false);
+      if (same) continue;
+    }
+    await removeFolderFile(dir, ref);
+  }
+}
+
 /** What a committed file write leaves to record: see `commitWritten`. */
-type WrittenFile = { id: string; file: File; ref: FolderFileRef | null };
+type WrittenFile = {
+  id: string;
+  file: File;
+  ref: FolderFileRef | null;
+  link: LinkedFileRef | null;
+};
 
 /**
  * Queue an asset's records on `tx`, which must include ASSETS_STORE and
@@ -119,8 +179,10 @@ type WrittenFile = { id: string; file: File; ref: FolderFileRef | null };
  *
  * `ref` is the folder copy `stageFolderWrites` made for this asset, if any.
  * Without one, a File that was itself read out of the folder is recorded by
- * its own reference rather than copied over itself; any other File goes into
- * the database as before.
+ * its own reference rather than copied over itself. A File that came with a
+ * handle (a pick or a drop while linking, or a link reopened by the restore)
+ * is recorded as a link to the original, and no byte of it is copied. Any
+ * other File goes into the database as before.
  */
 function putAsset(
   tx: IDBTransaction,
@@ -131,9 +193,14 @@ function putAsset(
   const { file, ...meta } = asset;
   tx.objectStore(ASSETS_STORE).put({ ...meta, projectId } satisfies StoredAsset);
   if (persistedFiles.get(asset.id) === file) return null;
+  // A link waiting on its permission restores on a placeholder. Any write of
+  // that asset must leave the link in place: storing the placeholder over it
+  // would throw away the one thing that can reopen the original.
+  if (isMissingSource(file) && persistedLinks.has(asset.id)) return null;
   const record = ref ?? folderRefOf(file) ?? null;
-  tx.objectStore(FILES_STORE).put(record ?? file, asset.id);
-  return { id: asset.id, file, ref: record };
+  const link = record ? null : linkRecordFor(file);
+  tx.objectStore(FILES_STORE).put(record ?? link ?? file, asset.id);
+  return { id: asset.id, file, ref: record, link };
 }
 
 /**
@@ -143,16 +210,22 @@ function putAsset(
  * and not its history.
  */
 function commitWritten(written: readonly (WrittenFile | null)[]): void {
-  const stale: FolderFileRef[] = [];
+  const stale: StaleCopy[] = [];
   for (const entry of written) {
     if (!entry) continue;
     persistedFiles.set(entry.id, entry.file);
     const previous = persistedRefs.get(entry.id);
     if (entry.ref) persistedRefs.set(entry.id, entry.ref);
     else persistedRefs.delete(entry.id);
-    if (previous && previous.path !== entry.ref?.path) stale.push(previous);
+    if (entry.link) persistedLinks.add(entry.id);
+    else persistedLinks.delete(entry.id);
+    // Only ever a FolderFileRef: a link that was replaced is simply no longer
+    // recorded, and the original it pointed at is not ours to tidy away.
+    if (previous && previous.path !== entry.ref?.path) {
+      stale.push({ ref: previous, replacedBy: entry.link?.handle ?? null });
+    }
   }
-  void removeFromFolder(stale);
+  void removeStaleCopies(stale);
 }
 
 /**
@@ -177,8 +250,9 @@ async function stageFolderWrites(assets: readonly MediaAsset[]): Promise<Map<str
     const { id, file } = asset;
     if (persistedFiles.get(id) === file) continue;
     // Already the folder's own copy, or a `.selfcut` placeholder with no bytes
-    // worth a file of their own.
-    if (folderRefOf(file) || isMissingSource(file)) continue;
+    // worth a file of their own. A linkable File is not copied anywhere: the
+    // original is the library's copy.
+    if (folderRefOf(file) || isMissingSource(file) || linkSourceOf(file)) continue;
     let pending = stagingWrites.get(id);
     if (!pending || pending.file !== file) {
       const promise = writeFolderFile(dir, file, id).finally(() => {
@@ -198,6 +272,9 @@ async function stageFolderWrites(assets: readonly MediaAsset[]): Promise<Map<str
  * When it cannot, the reference record is deliberately left behind: the next
  * sweep that can reach the folder finds it there and deletes the file, where
  * deleting the record now would orphan the copy on disk for good.
+ *
+ * `ref` is a FolderFileRef or nothing. A linked asset has none, so all that
+ * happens to it here is the deletion of its two records.
  */
 function deleteAsset(
   tx: IDBTransaction,
@@ -209,6 +286,7 @@ function deleteAsset(
   if (reachable) tx.objectStore(FILES_STORE).delete(id);
   persistedFiles.delete(id);
   persistedRefs.delete(id);
+  persistedLinks.delete(id);
   return ref && reachable ? ref : null;
 }
 
@@ -219,7 +297,8 @@ function deleteAsset(
  * invalid record. `getAll` on the file store is cheap: it hands back handles,
  * the bytes are only read when someone reads them.
  */
-type LibraryRecord = Omit<StoredAsset, 'file'> & { stored: File | FolderFileRef };
+type StoredFile = File | FolderFileRef | LinkedFileRef;
+type LibraryRecord = Omit<StoredAsset, 'file'> & { stored: StoredFile };
 
 async function readLibrary(tx: IDBTransaction): Promise<LibraryRecord[]> {
   const files = tx.objectStore(FILES_STORE);
@@ -241,6 +320,9 @@ async function readLibrary(tx: IDBTransaction): Promise<LibraryRecord[]> {
     } else if (isFolderFileRef(stored)) {
       persistedRefs.set(record.id, stored);
       out.push({ ...meta, stored });
+    } else if (isLinkedFileRef(stored)) {
+      persistedLinks.add(record.id);
+      out.push({ ...meta, stored });
     } else if (inline instanceof File) {
       // Written before FILES_STORE: the File rides on the record until the
       // asset's next write moves it, which `persistedFiles` not knowing this
@@ -252,7 +334,7 @@ async function readLibrary(tx: IDBTransaction): Promise<LibraryRecord[]> {
 }
 
 /** The cache key of a record's file, without opening it. */
-function storedMediaKey(stored: File | FolderFileRef): string | null {
+function storedMediaKey(stored: StoredFile): string | null {
   return stored instanceof File
     ? mediaKeyOf(stored)
     : mediaKeyOfParts(stored.size, stored.lastModified, stored.name);
@@ -263,9 +345,22 @@ function storedMediaKey(stored: File | FolderFileRef): string | null {
  * granted yet, or the file gone from the folder - comes back as a placeholder,
  * so the asset restores disconnected and the banner (or a relink) can put it
  * right, exactly like a `.selfcut` project's media.
+ *
+ * A link is opened only when the browser already allows it (the user chose
+ * "allow on every visit", or the app is installed). Otherwise it restores on a
+ * placeholder too, flagged as waiting on a permission, and the banner's click
+ * is what asks. A link whose original has changed or gone is disconnected
+ * without the flag: no permission will bring it back, a relink will.
  */
-async function materialize(id: string, stored: File | FolderFileRef): Promise<File> {
+async function materialize(id: string, stored: StoredFile): Promise<File> {
   if (stored instanceof File) return stored;
+  if (isLinkedFileRef(stored)) {
+    const opened = await openLinkedFile(stored);
+    setLinkLocked(id, opened.status === 'locked');
+    if (opened.status !== 'ready') return missingSourceFile(stored.name, stored.lastModified);
+    persistedFiles.set(id, opened.file);
+    return opened.file;
+  }
   const dir = folderReachable();
   const file = dir ? await readFolderFile(dir, stored) : null;
   if (!file) return missingSourceFile(stored.name, stored.lastModified);
@@ -512,8 +607,11 @@ export async function renameProjectInDb(id: string, name: string): Promise<void>
  * Delete every asset whose owning project no longer exists (or that carries no
  * owner at all). The user's rule: losing unreferenced media is fine, but it must
  * not sit in storage forever. Runs once at startup, after migration.
+ *
+ * A link among the orphans loses its record and nothing else: only the values
+ * that are FolderFileRefs name a file to delete. Exported for its test.
  */
-async function sweepOrphanAssets(validProjectIds: Set<string>): Promise<void> {
+export async function sweepOrphanAssets(validProjectIds: Set<string>): Promise<void> {
   try {
     const d = await db();
     const tx = d.transaction([ASSETS_STORE, FILES_STORE], 'readwrite');
@@ -713,7 +811,8 @@ async function writeProject(project: Project): Promise<void> {
  */
 let assetSyncQueue: Promise<void> = Promise.resolve();
 
-function syncAssets(
+/** Exported for its test. */
+export function syncAssets(
   next: Record<string, MediaAsset>,
   prev: Record<string, MediaAsset>,
   project: Project,
@@ -770,6 +869,12 @@ async function writeAssets(
         // undo that brings the card back has nothing to save. The metadata
         // record alone is what makes the asset reachable on the next hydrate;
         // with it gone the startup sweep collects the copy.
+        tx.objectStore(ASSETS_STORE).delete(id);
+      } else if (persistedLinks.has(id)) {
+        // A link's record stays for the same undo: an asset still waiting on
+        // its permission is a placeholder in memory, and the record is the
+        // only thing that knows where its original is. The sweep that collects
+        // it later deletes that record and nothing on disk.
         tx.objectStore(ASSETS_STORE).delete(id);
       } else {
         deleteAsset(tx, id);
@@ -853,7 +958,11 @@ async function readFileRecords(): Promise<[string, unknown][]> {
   return out;
 }
 
-/** True for a record whose bytes sit in the database and are worth moving. */
+/**
+ * True for a record whose bytes sit in the database and are worth moving.
+ * A link is not one: it holds no bytes, and the library moves below leave it
+ * exactly as it is, wherever the library goes.
+ */
 function isBrowserHeld(value: unknown): value is File {
   return value instanceof File && !isMissingSource(value);
 }
@@ -875,7 +984,7 @@ export async function countBrowserHeldFiles(): Promise<number> {
 async function swapFileRecord(
   id: string,
   stillCurrent: (value: unknown) => boolean,
-  next: File | FolderFileRef,
+  next: StoredFile,
 ): Promise<boolean> {
   const d = await db();
   const tx = d.transaction(FILES_STORE, 'readwrite');
@@ -1016,11 +1125,138 @@ export async function reconnectFolderAssets(): Promise<void> {
   void restoreTranscodedTracks(reconnected);
 }
 
+/** The link record behind each of `assets`, for those that have one. */
+async function linkRecordsOf(assets: readonly MediaAsset[]): Promise<[MediaAsset, LinkedFileRef][]> {
+  if (assets.length === 0) return [];
+  const d = await db();
+  const store = d.transaction(FILES_STORE, 'readonly').objectStore(FILES_STORE);
+  const records = await Promise.all(assets.map((a) => requestDone(store.get(a.id))));
+  const out: [MediaAsset, LinkedFileRef][] = [];
+  assets.forEach((asset, i) => {
+    const record = records[i];
+    if (isLinkedFileRef(record)) out.push([asset, record]);
+  });
+  return out;
+}
+
+/** What a reconnect of the linked assets managed. */
+export interface LinkReconnectResult {
+  reconnected: number;
+  /** Links still waiting on a permission the user did not give. */
+  locked: number;
+}
+
+/**
+ * Open every linked asset the restore had to leave disconnected.
+ *
+ * With `ask`, this is the banner's click: the browser is asked for read access
+ * where it is missing, each access root first (one prompt covers every file
+ * under it), then the loose files one by one. The first refusal ends the
+ * asking, so a user who says no is not walked through the other nineteen.
+ * Without `ask` nothing prompts, and only what is already allowed is opened.
+ *
+ * Read access only, here as everywhere else a link is concerned. A file that
+ * is reachable but no longer the one that was linked, or not there at all,
+ * stays disconnected for the relink flow.
+ */
+export async function reconnectLinkedAssets({ ask }: { ask: boolean }): Promise<LinkReconnectResult> {
+  const s = useStore.getState();
+  const result: LinkReconnectResult = { reconnected: 0, locked: 0 };
+  const links = await linkRecordsOf(Object.values(s.assets).filter((a) => a.disconnected));
+  let asking = ask;
+  if (asking) {
+    const rootIds = new Set(links.map(([, ref]) => ref.root).filter((id): id is string => id !== null));
+    for (const id of rootIds) {
+      const dir = accessRoot(id);
+      if (!dir || !asking) continue;
+      if ((await requestReadAccess(dir)) !== 'granted') asking = false;
+    }
+  }
+  const reconnected: MediaAsset[] = [];
+  for (const [asset, ref] of links) {
+    let opened = await openLinkedFile(ref);
+    if (opened.status === 'locked' && asking) {
+      if ((await requestReadAccess(ref.handle)) === 'granted') opened = await openLinkedFile(ref);
+      else asking = false;
+    }
+    setLinkLocked(asset.id, opened.status === 'locked');
+    if (opened.status === 'locked') result.locked += 1;
+    if (opened.status !== 'ready') continue;
+    // Through the relink path, like a folder copy coming back: it re-probes
+    // the file and re-registers its decoder under the same id.
+    await s.reconnectAsset(asset.id, opened.file);
+    const current = useStore.getState().assets[asset.id];
+    if (current && current.file === opened.file) reconnected.push(current);
+  }
+  result.reconnected = reconnected.length;
+  void restoreTranscodedTracks(reconnected);
+  return result;
+}
+
+/**
+ * A handle the "grant access to a folder" picker can open next to: one of the
+ * loose links still waiting on its permission, if there is one.
+ */
+export async function lockedLooseLinkHandle(): Promise<ReadOnlyFileHandle | null> {
+  try {
+    const s = useStore.getState();
+    const links = await linkRecordsOf(Object.values(s.assets).filter((a) => a.disconnected));
+    return links.find(([, ref]) => ref.root === null)?.[1].handle ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adopt `dir` as an access root and re-record every loose link that lies
+ * inside it as root + path, so the next session reopens all of them on the one
+ * permission the root needs. Links of every project are upgraded, not just the
+ * open one's: the folder was granted once, and that should be the last time.
+ *
+ * Only the database changes. Returns how many links were upgraded.
+ */
+export async function adoptAccessRoot(dir: ReadOnlyDirectoryHandle): Promise<number> {
+  const rootId = await addAccessRoot(dir);
+  let upgraded = 0;
+  for (const [id, value] of await readFileRecords()) {
+    if (!isLinkedFileRef(value) || value.root !== null) continue;
+    const segments = await dir.resolve(value.handle).catch(() => null);
+    if (!segments || segments.length === 0) continue;
+    try {
+      const kept = await swapFileRecord(
+        id,
+        (current) => isLinkedFileRef(current) && current.root === null,
+        { ...value, root: rootId, segments },
+      );
+      if (kept) upgraded += 1;
+    } catch (err) {
+      console.warn('[persistence] could not record', value.name, 'under its folder:', err);
+    }
+  }
+  return upgraded;
+}
+
+/** Forget the access roots no link in the database refers to. */
+async function pruneUnusedAccessRoots(): Promise<void> {
+  try {
+    const inUse = new Set<string>();
+    for (const [, value] of await readFileRecords()) {
+      if (isLinkedFileRef(value) && value.root !== null) inUse.add(value.root);
+    }
+    await pruneAccessRoots(inUse);
+  } catch (err) {
+    // Left for the next start: a root kept too long costs nothing.
+    console.warn('[persistence] access roots not pruned:', err);
+  }
+}
+
 /**
  * Delete every copy the library keeps in the storage folder. Part of the data
  * erase: those copies are SelfCut's, not the user's originals, and a "delete my
  * data" that left gigabytes in a folder the user had forgotten about would be
- * the erase lying. Only the files the records name are touched.
+ * the erase lying. Only the files the records name are touched, and only the
+ * records that are folder copies: a link names one of the user's originals,
+ * and the erase removes its record (with the database) and nothing more.
  */
 export async function deleteFolderLibrary(): Promise<void> {
   const dir = folderReachable();
@@ -1052,6 +1288,9 @@ export async function initPersistence(): Promise<void> {
     // Before the restore: whether a folder-backed asset can be opened, or has
     // to wait for the banner, is decided by what this answers.
     await loadStorageFolder();
+    // And the access roots, for the same reason: a linked asset under a root
+    // is opened through it.
+    await loadAccessRoots();
     await migrateSingleProject();
     const metas = await listProjectMetas();
     const chosen = pickCurrentProjectId(metas);
@@ -1083,6 +1322,7 @@ export async function initPersistence(): Promise<void> {
   for (const id of validIds) persistedProjects.add(id);
   validIds.add(useStore.getState().currentProjectId);
   await sweepOrphanAssets(validIds);
+  await pruneUnusedAccessRoots();
   await pruneMediaCaches();
   // An export that streamed into private scratch storage leaves its file behind
   // on purpose: the download reads from it long after the render is done (see
