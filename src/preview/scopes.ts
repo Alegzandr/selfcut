@@ -50,11 +50,13 @@ export interface Histogram {
  * grey frame (whose luma spike would dwarf every colour bin) still shows its
  * channels at a readable height.
  */
-export function computeHistogram(data: Uint8ClampedArray): Histogram {
-  const r = new Uint32Array(256);
-  const g = new Uint32Array(256);
-  const b = new Uint32Array(256);
-  const luma = new Uint32Array(256);
+export function computeHistogram(data: Uint8ClampedArray, out?: Histogram): Histogram {
+  // `out` lets a caller that analyses twenty frames a second keep one set of
+  // bins instead of allocating four arrays per frame.
+  const r = out ? out.r.fill(0) : new Uint32Array(256);
+  const g = out ? out.g.fill(0) : new Uint32Array(256);
+  const b = out ? out.b.fill(0) : new Uint32Array(256);
+  const luma = out ? out.luma.fill(0) : new Uint32Array(256);
   for (let i = 0; i < data.length; i += 4) {
     const rr = data[i]!;
     const gg = data[i + 1]!;
@@ -69,6 +71,10 @@ export function computeHistogram(data: Uint8ClampedArray): Histogram {
     if (r[i]! > peak) peak = r[i]!;
     if (g[i]! > peak) peak = g[i]!;
     if (b[i]! > peak) peak = b[i]!;
+  }
+  if (out) {
+    out.peak = peak;
+    return out;
   }
   return { r, g, b, luma, peak };
 }
@@ -91,8 +97,11 @@ export function computeWaveform(
   width: number,
   height: number,
   channel: ScopeChannel,
+  /** A grid of exactly `width * SCOPE_LEVELS` entries to reuse; anything else is ignored. */
+  out?: Uint32Array,
 ): Uint32Array {
-  const grid = new Uint32Array(width * SCOPE_LEVELS);
+  const grid =
+    out && out.length === width * SCOPE_LEVELS ? out.fill(0) : new Uint32Array(width * SCOPE_LEVELS);
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
@@ -125,8 +134,13 @@ export function computeWaveform(
  * reach roughly ±0.44, so the plot fills the box without the extremes clipping
  * against its edge.
  */
-export function computeVectorscope(data: Uint8ClampedArray, size: number): Uint32Array {
-  const grid = new Uint32Array(size * size);
+export function computeVectorscope(
+  data: Uint8ClampedArray,
+  size: number,
+  /** A grid of exactly `size * size` entries to reuse; anything else is ignored. */
+  out?: Uint32Array,
+): Uint32Array {
+  const grid = out && out.length === size * size ? out.fill(0) : new Uint32Array(size * size);
   const half = size / 2;
   for (let i = 0; i < data.length; i += 4) {
     const rr = data[i]! / 255;

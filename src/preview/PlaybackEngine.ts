@@ -31,7 +31,7 @@ import {
 import { count, endFrame, endSpan, perfEnabled, record, span } from '../perf/probe';
 import { syncLuts } from './colorPass';
 import { SCOPE_SAMPLE_WIDTH } from './scopes';
-import { hasScopeListeners, publishScopeFrame } from './scopeBus';
+import { hasScopeListeners, publishScopeFrame, scopeEpoch } from './scopeBus';
 import { renderPreviewFrame, subscribeRenderPreview } from '../export/renderPreviewBus';
 import { MIX_RELEASE_S, MixScheduler, audioMixDelta, outputLatencyS } from './audioMix';
 import { TrackLevels, hasLevelListeners, publishLevels } from './meterBus';
@@ -56,9 +56,9 @@ const PREVIEW_PAUSE_SETTLE_MS = 140;
 /**
  * Shortest gap between two scope updates while playing (20 Hz).
  *
- * The scopes read the composited frame back from the GPU, which stalls the CPU
- * on the GPU. Twenty updates a second is well past what an eye can resolve on a
- * waveform and costs a fifth of what sixty did.
+ * Each update is a snapshot of the frame and an analysis of it in the scopes
+ * worker. Twenty a second is well past what an eye can resolve on a waveform
+ * and costs a fifth of what sixty would.
  */
 const SCOPE_MIN_INTERVAL_MS = 1000 / 20;
 
@@ -290,13 +290,20 @@ export class PlaybackEngine {
   private lastRenderScale = 0;
 
   /**
-   * Small offscreen the composited frame is downscaled into for the scopes, plus
-   * whether a scope was mounted last tick. Lazily created on first use, so a
-   * session that never opens the scopes panel never allocates it.
+   * The scope subscription the engine last repainted for (see `scopeEpoch`),
+   * and the state of the snapshot in flight: `scopePending` while one is being
+   * produced, `scopeStale` when the picture changed under it.
+   */
+  private lastScopeEpoch = 0;
+  private scopePending = false;
+  private scopeStale = false;
+  /**
+   * Fallback for a browser whose `createImageBitmap` cannot resize a canvas:
+   * the scratch the frame is downscaled into first. Never allocated otherwise.
    */
   private scopeCanvas: OffscreenCanvas | null = null;
   private scopeCtx: OffscreenCanvasRenderingContext2D | null = null;
-  private scopeActive = false;
+  private scopeNeedsScratch = false;
   /** performance.now() of the last frame-time change (drives the paused-still refine). */
   private lastFrameChangeAt = 0;
 
@@ -858,10 +865,12 @@ export class PlaybackEngine {
     // The scopes panel just opened (or was hidden): a paused preview draws once
     // and then idles, so force one repaint on the transition so the scope
     // populates immediately from the current still instead of staying empty.
-    const scopeActive = hasScopeListeners();
-    if (scopeActive !== this.scopeActive) {
-      this.scopeActive = scopeActive;
-      if (scopeActive) this.videoDirty = true;
+    // Tracked per subscription rather than as "is anyone listening": a panel
+    // that remounts between two ticks is a new, empty canvas all the same.
+    const epoch = scopeEpoch();
+    if (epoch !== this.lastScopeEpoch) {
+      this.lastScopeEpoch = epoch;
+      if (hasScopeListeners()) this.videoDirty = true;
     }
 
     const rung = PREVIEW_RESOLUTION_SCALE[state.previewResolution];
@@ -976,7 +985,7 @@ export class PlaybackEngine {
 
     if (hasScopeListeners()) {
       const started = span();
-      this.publishScope(w, h);
+      this.publishScope();
       endSpan('scopes', started);
     }
   }
@@ -1302,50 +1311,98 @@ export class PlaybackEngine {
   }
 
   /**
-   * Downscale the freshly composited frame to a small RGBA buffer and hand it to
-   * the scopes panel. Reading back the full preview canvas (up to 1920×1080)
-   * every frame would be far too costly, so the frame is drawn once into a
-   * fixed-width scratch (≈256px) and only those pixels are read. Guarded by
+   * Feed the scopes, at a rate they can use rather than at the rate the picture
+   * changes. A waveform is a data display, not an animation: twenty updates a
+   * second is past the point where an eye can tell. While paused the snapshot
+   * is taken on the repaint itself, which is rare. Guarded by
    * `hasScopeListeners`, so nothing here runs while the panel is closed.
    */
-  /**
-   * Feed the scopes, at a rate they can use rather than at the rate the picture
-   * changes.
-   *
-   * Reading pixels back is the one operation in the loop that makes the CPU
-   * wait for the GPU, and it is not cheap: measured at 1.10 ms per frame on a
-   * 1080p preview, which is 80% of everything else the loop does put together.
-   * A waveform is a data display, not an animation - twenty updates a second is
-   * past the point where an eye can tell, and it hands back four fifths of that
-   * cost. While paused the readback happens on the repaint itself, which is rare.
-   */
-  private publishScope(w: number, h: number): void {
+  private publishScope(): void {
     if (this.wasPlaying) {
       const now = performance.now();
       if (now - this.lastScopeAt < SCOPE_MIN_INTERVAL_MS) return;
       this.lastScopeAt = now;
     }
+    this.captureScope();
+  }
+
+  /**
+   * Snapshot the composited frame, downscaled, and hand it to the scopes.
+   *
+   * This used to be a `getImageData`, the one call in the loop that makes the
+   * CPU wait for everything the GPU has queued for the canvas: measured at
+   * 1.10 ms per frame on a 1080p preview, 80% of everything else the loop does
+   * put together. `createImageBitmap` asks for the same pixels without waiting
+   * for them, and the bitmap goes to the scopes worker as it is, so the pixels
+   * never have to exist on this thread at all.
+   *
+   * One snapshot at a time: a new one is not started while the previous is in
+   * flight, or a GPU that is behind would be handed a queue of them. A frame
+   * that changed meanwhile is marked stale and snapshotted when the pending
+   * one lands, straight from the canvas, which always holds a complete frame.
+   * That is what keeps a paused preview, which repaints once, from leaving the
+   * scope on the frame before.
+   */
+  private captureScope(): void {
+    if (this.scopePending) {
+      this.scopeStale = true;
+      return;
+    }
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (w === 0 || h === 0) return;
     const sw = Math.min(SCOPE_SAMPLE_WIDTH, w);
     const sh = Math.max(1, Math.round((sw * h) / w));
+    this.scopeStale = false;
+    this.scopePending = true;
+    const scratch = this.scopeNeedsScratch;
+    let capture: Promise<ImageBitmap>;
+    try {
+      capture = scratch
+        ? this.captureScopeViaScratch(w, h, sw, sh)
+        : createImageBitmap(this.canvas, {
+            resizeWidth: sw,
+            resizeHeight: sh,
+            // Bilinear, like the `drawImage` this replaces.
+            resizeQuality: 'low',
+          });
+    } catch (err) {
+      capture = Promise.reject(err);
+    }
+    capture
+      .then(publishScopeFrame, () => {
+        // Refused with the resize options: downscale by hand from now on. A
+        // failure of that path too is just a scope update that did not happen.
+        if (!scratch) {
+          this.scopeNeedsScratch = true;
+          this.scopeStale = true;
+        }
+      })
+      .finally(() => {
+        this.scopePending = false;
+        if (this.scopeStale && !this.disposed && hasScopeListeners()) this.captureScope();
+      });
+  }
+
+  /** The snapshot for a browser that cannot resize in `createImageBitmap`. */
+  private captureScopeViaScratch(
+    w: number,
+    h: number,
+    sw: number,
+    sh: number,
+  ): Promise<ImageBitmap> {
     if (!this.scopeCanvas) {
       this.scopeCanvas = new OffscreenCanvas(sw, sh);
-      this.scopeCtx = this.scopeCanvas.getContext('2d', { willReadFrequently: true });
+      this.scopeCtx = this.scopeCanvas.getContext('2d');
     }
     const ctx = this.scopeCtx;
-    if (!ctx) return;
+    if (!ctx) return Promise.reject(new Error('no 2D context for the scope scratch'));
     if (this.scopeCanvas.width !== sw || this.scopeCanvas.height !== sh) {
       this.scopeCanvas.width = sw;
       this.scopeCanvas.height = sh;
     }
-    const downscaleStarted = span();
     ctx.drawImage(this.canvas, 0, 0, w, h, 0, 0, sw, sh);
-    endSpan('scopeDownscale', downscaleStarted);
-    // The stall: everything the GPU has queued for this canvas has to finish
-    // before these bytes exist.
-    const readStarted = span();
-    const img = ctx.getImageData(0, 0, sw, sh);
-    endSpan('scopeReadback', readStarted);
-    publishScopeFrame({ data: img.data, width: sw, height: sh });
+    return createImageBitmap(this.scopeCanvas);
   }
 
   /** Feed the track header meters (peak per track) while audio is playing. */
