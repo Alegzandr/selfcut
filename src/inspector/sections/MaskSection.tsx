@@ -31,7 +31,6 @@ export function MaskSection({ clip }: { clip: Clip }) {
   const mask = clip.mask;
   const enabled = !!mask;
   // Subscribed so a motion edit lands on the keyframe under the playhead.
-  const currentTimeMs = useStore((s) => s.currentTimeMs);
 
   const toggle = () => {
     const st = useStore.getState();
@@ -178,10 +177,10 @@ export function MaskSection({ clip }: { clip: Clip }) {
             clip={clip}
             shape={mask!}
             onLive={(prop, v) =>
-              useStore.getState().setClipMaskMotionLive(clip.id, prop, v, currentTimeMs)
+              useStore.getState().setClipMaskMotionLive(clip.id, prop, v, useStore.getState().currentTimeMs)
             }
             onToggleKey={(prop) =>
-              useStore.getState().toggleClipMaskMotionKeyframe(clip.id, prop, currentTimeMs)
+              useStore.getState().toggleClipMaskMotionKeyframe(clip.id, prop, useStore.getState().currentTimeMs)
             }
             onMotion={(motion) => useStore.getState().setClipMask(clip.id, { ...mask!, motion })}
           />

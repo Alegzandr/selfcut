@@ -7,7 +7,8 @@ import { AudioSegment, segmentIndexes } from '../media/audioSegments';
 import { decodeImageFile } from '../media/stillImage';
 import { flattenAudibleClips, scheduleProjectAudio } from '../preview/audioMix';
 import { firstUncloneable } from '../lib/cloneable';
-import { openExportScratch, readExportScratch, sweepExportScratch } from '../lib/opfs';
+import {
+  discardExportScratch, openExportScratch, readExportScratch, sweepExportScratch } from '../lib/opfs';
 import { flushProjectSave } from '../lib/persistence';
 import { ExportPreset, exportFileName, resolveMp4Preset } from './presets';
 import { MasterChain } from './masterChain';
@@ -18,6 +19,7 @@ import { LoudnessMeter, type LoudnessResult, type MasterNormalization } from '..
 import { clearRenderPreview, publishRenderFrame } from './renderPreviewBus';
 import { nextAttempt, retryReason, type ExportAttempt } from './retryPlan';
 import { perfEnabled, type PerfSnapshot } from '../perf/probe';
+import { holdWakeLock } from '../lib/wakeLock';
 import {
   AUDIO_CHUNK_FRAMES,
   type AudioMixInfo,
@@ -251,6 +253,11 @@ export function startExport(
   let settled = false;
   /** Lets go of the scratch file's in-use lock (see `openExportScratch`). */
   let releaseScratch: () => void = () => {};
+  /** The scratch file this render writes into, to discard it if the render fails. */
+  let scratchName: string | null = null;
+  // Taken here, synchronously under the click: minutes of unattended work is
+  // exactly when a laptop sleeps and a phone locks, and either ends the render.
+  const releaseWakeLock = holdWakeLock();
   /**
    * The slice the worker is waiting on, when it is waiting on one. The loudness
    * pass renews the worker's deadline on it while it runs (see `audioPending`).
@@ -305,6 +312,7 @@ export function startExport(
       if (opened) {
         scratch = opened.handle;
         releaseScratch = opened.release;
+        scratchName = opened.name;
         sink = { kind: 'scratch', name: opened.name };
       } else if (estimatedOutputBytes(preset, durationMs) > MAX_IN_MEMORY_EXPORT_BYTES) {
         // Neither a picked file nor scratch space: the only path left builds the
@@ -442,6 +450,10 @@ export function startExport(
           else reject(crashError(msg.detail));
         };
         worker!.onerror = (e) => reject(crashError(e.message));
+        // A reply that arrived but could not be deserialized fires this and
+        // nothing else: no message, no error, and with no deadline armed on
+        // this side the sheet sat on its progress bar for good.
+        worker!.onmessageerror = () => reject(crashError('unreadable message from the export worker'));
         // One slice of the mix, rendered now that the encoder is ready for it
         // and transferred (not copied) into the worker. A failure here fails
         // the render (`audioMixFailed`) rather than finishing a file whose
@@ -567,10 +579,16 @@ export function startExport(
     // The render no longer writes to it. The file itself stays for the
     // download, and is reclaimed by a later sweep once it has aged out.
     releaseScratch();
+    releaseWakeLock();
     // Done, failed or canceled alike: hand the monitor back to the playhead.
     clearRenderPreview();
     worker?.terminate();
     worker = null;
+  });
+  // A render that did not finish leaves a partial file nobody will download.
+  // After the terminate above, which is what lets go of the file.
+  promise.catch(() => {
+    if (scratchName) void discardExportScratch(scratchName);
   });
   // The raced-out branch must not surface as an unhandled rejection.
   run.catch(() => {});
@@ -861,12 +879,6 @@ export function lastExportEncoder(): ExportEncoderInfo | null {
   return lastEncoder;
 }
 
-/** Trigger a browser download for the produced file. */
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
-}
+// One helper for every download the app triggers. The export used to carry its
+// own copy with half the revocation delay, on the path with the largest files.
+export { downloadBlob } from '../lib/download';

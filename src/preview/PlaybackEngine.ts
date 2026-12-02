@@ -202,6 +202,10 @@ const AUDIO_PREFETCH_BEHIND_MS = 5_000;
 
 /** Shortest gap between two prefetch passes: it walks every clip too. */
 const AUDIO_PREFETCH_INTERVAL_MS = 250;
+/** Paused this long, the audio context is suspended; see `suspendIdleAudio`. */
+const AUDIO_IDLE_SUSPEND_MS = 10_000;
+/** How often the transport is advanced while the tab is hidden; see `onVisibility`. */
+const HIDDEN_TICK_MS = 250;
 
 interface TrackBus {
   /** Summing bus of the track's clips (post clip & track volume). */
@@ -324,11 +328,17 @@ export class PlaybackEngine {
 
   /** Reused buffer of prewarm candidates, so the per-frame array is not garbage. */
   private prewarmScratch: { clip: MediaClip; asset: MediaAsset }[] = [];
+  /** When the transport last went idle, for `suspendIdleAudio`. 0 while playing. */
+  private pausedSince = 0;
+  /** Stand-in for rAF while the tab is hidden; see `onVisibility`. */
+  private hiddenTimer: number | null = null;
   /** The composition the last tick rendered, to notice a navigation. */
   private lastCompId: string | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.ctx = canvas.getContext('2d')!;
+    // Opaque: every draw starts by filling the frame, so the browser never has
+    // to blend this canvas with what is behind it.
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     // High-quality resampling: scaled frames (crop/zoom/fit) look far cleaner
     // than the default 'low' bilinear pass.
     this.ctx.imageSmoothingEnabled = true;
@@ -352,6 +362,8 @@ export class PlaybackEngine {
       this.videoDirty = true;
     });
     this.raf = requestAnimationFrame(this.tick);
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.onVisibility();
   }
 
   dispose(): void {
@@ -359,6 +371,9 @@ export class PlaybackEngine {
     this.unsubscribeFonts?.();
     this.unsubscribeRenderPreview?.();
     cancelAnimationFrame(this.raf);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    if (this.hiddenTimer !== null) window.clearInterval(this.hiddenTimer);
+    this.audioCtx?.removeEventListener('statechange', this.onAudioState);
     this.stopAudio();
     for (const cursor of this.cursors.values()) cursor.dispose();
     this.cursors.clear();
@@ -388,8 +403,51 @@ export class PlaybackEngine {
       this.audioCtx = new AudioContext({ latencyHint: 'interactive' });
       this.masterGain = this.audioCtx.createGain();
       this.masterGain.connect(this.audioCtx.destination);
+      this.audioCtx.addEventListener('statechange', this.onAudioState);
     }
-    if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+    // Anything but running: Safari parks a context in 'interrupted' (a call, a
+    // trip to the background) and that is not 'suspended', so testing for the
+    // one state left the transport playing against a clock that never moved.
+    if (this.audioCtx.state !== 'running') void this.audioCtx.resume().catch(() => undefined);
+  }
+
+  /**
+   * The context stopped rendering under a running transport.
+   *
+   * `currentTime` is the playback clock, so a context that leaves 'running'
+   * freezes the playhead with `playing` still true and nothing to notice. Ask
+   * for it back; if the browser refuses (no user gesture left to spend), stop
+   * the transport so the button on screen tells the truth.
+   */
+  private onAudioState = (): void => {
+    const ctx = this.audioCtx;
+    if (!ctx || this.disposed || !this.wasPlaying) return;
+    if (ctx.state === 'running' || ctx.state === 'closed') return;
+    void ctx.resume().catch(() => {
+      if (!this.disposed && this.wasPlaying) useStore.getState().setPlaying(false);
+    });
+  };
+
+  /**
+   * Let the audio device go once the transport has been idle for a while.
+   *
+   * A running context keeps the output device open and its render thread
+   * waking up several hundred times a second, playing silence: battery on a
+   * laptop, a Bluetooth link held open, the "this tab is playing audio" device
+   * claim on a phone. `ensureAudio` resumes it on the next play, which is the
+   * same path the very first play of a session already takes.
+   */
+  private suspendIdleAudio(now: number): void {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    if (this.wasPlaying) {
+      this.pausedSince = 0;
+      return;
+    }
+    if (this.pausedSince === 0) this.pausedSince = now;
+    else if (now - this.pausedSince > AUDIO_IDLE_SUSPEND_MS && ctx.state === 'running') {
+      void ctx.suspend().catch(() => undefined);
+    }
   }
 
   /**
@@ -567,8 +625,54 @@ export class PlaybackEngine {
     return state.currentTimeMs;
   }
 
+  /**
+   * One turn of the loop, and the promise that there will be another.
+   *
+   * Only `draw` used to be guarded, with the re-arm as the last statement of
+   * the body: a throw anywhere else - scheduling audio for a clip with a
+   * non-finite value in it, say - skipped it, and the preview stayed frozen
+   * until a reload. The re-arm now happens whatever the body did.
+   *
+   * Cancelled before it is requested because the loop has a second caller while
+   * the tab is hidden (see `onVisibility`), and two of them must not leave two
+   * rAF chains running once it is visible again.
+   */
   private tick = (): void => {
     if (this.disposed) return;
+    try {
+      this.step();
+    } catch (err) {
+      console.warn('[preview] tick failed:', err);
+    } finally {
+      if (!this.disposed) {
+        cancelAnimationFrame(this.raf);
+        this.raf = requestAnimationFrame(this.tick);
+      }
+    }
+  };
+
+  /**
+   * Keep the transport moving while the tab is hidden.
+   *
+   * rAF stops in a background tab, and the transport lives in the tick: the
+   * next window of audio is scheduled there, the loop wraps there, the end of
+   * the timeline stops playback there. Hidden, the sound ran out its scheduled
+   * twenty seconds and fell silent while the clock kept going, straight past a
+   * loop's out point. A timer is throttled to about one call a second in the
+   * background, which is plenty against a horizon that long.
+   */
+  private onVisibility = (): void => {
+    if (this.hiddenTimer !== null) {
+      window.clearInterval(this.hiddenTimer);
+      this.hiddenTimer = null;
+    }
+    if (this.disposed || document.visibilityState !== 'hidden') return;
+    this.hiddenTimer = window.setInterval(() => {
+      if (this.wasPlaying || useStore.getState().playing) this.tick();
+    }, HIDDEN_TICK_MS);
+  };
+
+  private step(): void {
     const frameStarted = span();
     const state = useStore.getState();
 
@@ -745,6 +849,7 @@ export class PlaybackEngine {
       endSpan('draw', drawStarted);
     }
     this.publishMeters();
+    this.suspendIdleAudio(now);
     endSpan('frame', frameStarted);
     // The gap between two ticks, which is the only number that includes what
     // this loop does NOT control: React reconciliation, garbage collection, the
@@ -755,8 +860,7 @@ export class PlaybackEngine {
       this.lastTickAt = frameStarted;
     }
     endFrame();
-    this.raf = requestAnimationFrame(this.tick);
-  };
+  }
 
   private draw(state: EditorState, tMs: number, scale: number): void {
     // A render in flight owns the picture. Showing the frame being encoded is

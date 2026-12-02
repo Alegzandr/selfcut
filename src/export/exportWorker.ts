@@ -1090,6 +1090,13 @@ async function renderParallel(
         failure = err;
         fail(err);
       };
+      // Otherwise only noticed minutes later by the silence watchdog, and then
+      // reported as a stalled encoder.
+      w.onmessageerror = () => {
+        const err = new Error('unreadable message from a segment worker');
+        failure = err;
+        fail(err);
+      };
     }
     idle.push(...workers);
     heard();

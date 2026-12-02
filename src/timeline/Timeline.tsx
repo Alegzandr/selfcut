@@ -23,6 +23,7 @@ import { ResizeHandle } from '../ui/ResizeHandle';
 import { clipEndMs } from '../store/store';
 import { clamp } from '../lib/time';
 import { useImport } from '../ui/useImport';
+import { MEDIA_ACCEPT } from '../ui/mediaPicker';
 import { useIsCoarsePointer } from '../lib/device';
 import { useTimelineWheel } from './hooks/useTimelineWheel';
 import { usePinchZoom } from './hooks/usePinchZoom';
@@ -273,7 +274,7 @@ export function Timeline() {
           {t('timeline.dropzone.choose')}
           <input
             type="file"
-            accept="video/*,audio/*,.srt,.vtt"
+            accept={MEDIA_ACCEPT}
             multiple
             className="hidden"
             onChange={(e) => {

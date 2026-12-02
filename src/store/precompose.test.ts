@@ -168,6 +168,19 @@ describe('navigation', () => {
     expect(s().currentTimeMs).toBeCloseTo(500, 6);
   });
 
+  it('seeks against the timeline on screen, not the root', () => {
+    const compId = s().precompose(twoShots())!;
+    // The comp holds ten seconds; the clip that shows it in the root is cut to four.
+    s().trimClip(clips()[0]!.id, 'right', 4000);
+    s().openComp(compId);
+    s().seek(8000);
+    // Clamped to the root's four seconds, the back half of the composition
+    // could be neither scrubbed nor reached with End.
+    expect(s().currentTimeMs).toBeCloseTo(8000, 6);
+    s().seek(60_000);
+    expect(s().currentTimeMs).toBeCloseTo(compDurationMs(s().project, compId), 6);
+  });
+
   it('refuses to open a composition that is gone', () => {
     s().openComp('nope');
     expect(s().activeCompId).toBeNull();

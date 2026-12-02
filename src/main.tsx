@@ -57,4 +57,13 @@ function mount(): void {
 // Awaited before the first render so the editor never paints in the wrong
 // language, and never blocking for long: it is a few kilobytes fetched in
 // parallel with everything else the page is already loading.
-void loadInitialLocale().finally(mount);
+//
+// Bounded, because a chunk request that stalls (rather than fails) would
+// otherwise hold a fully loaded editor behind a blank page for good. Past the
+// deadline the editor mounts in English and re-renders when the dictionary
+// lands - the same path a language change in Preferences takes.
+const LOCALE_DEADLINE_MS = 2000;
+void Promise.race([
+  loadInitialLocale(),
+  new Promise((resolve) => setTimeout(resolve, LOCALE_DEADLINE_MS)),
+]).finally(mount);

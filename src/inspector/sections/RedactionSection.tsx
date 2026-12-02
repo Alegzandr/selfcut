@@ -45,7 +45,6 @@ export function RedactionSection({ clip }: { clip: Clip }) {
   const { t } = useTranslation();
   const regions = clip.redactions ?? [];
   const selectedId = useStore((s) => s.selectedRedactionId);
-  const currentTimeMs = useStore((s) => s.currentTimeMs);
   const active = regions.find((r) => r.id === selectedId) ?? null;
 
   const add = () => {
@@ -255,12 +254,12 @@ export function RedactionSection({ clip }: { clip: Clip }) {
                   onLive={(prop, v) =>
                     useStore
                       .getState()
-                      .setClipRedactionMotionLive(clip.id, active.id, prop, v, currentTimeMs)
+                      .setClipRedactionMotionLive(clip.id, active.id, prop, v, useStore.getState().currentTimeMs)
                   }
                   onToggleKey={(prop) =>
                     useStore
                       .getState()
-                      .toggleClipRedactionMotionKeyframe(clip.id, active.id, prop, currentTimeMs)
+                      .toggleClipRedactionMotionKeyframe(clip.id, active.id, prop, useStore.getState().currentTimeMs)
                   }
                   onMotion={(motion) =>
                     useStore.getState().setClipRedaction(clip.id, active.id, { motion })

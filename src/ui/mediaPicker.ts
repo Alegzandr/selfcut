@@ -16,7 +16,9 @@ import { PRESET_FILE_EXT } from '../effects/presetFile';
 /** Subtitle containers the parser reads. */
 export const SUBTITLE_ACCEPT = '.srt,.vtt,.ass,.ssa';
 
-const ACCEPT = [
+/** Everything the importer takes. Extensions as well as MIME classes: the OS
+ * has no type for several of these containers, and a class alone hides them. */
+export const MEDIA_ACCEPT = [
   'video/*,audio/*,image/*',
   // Video containers.
   '.mp4,.m4v,.mov,.webm,.mkv,.ts,.mts,.m2ts,.3gp,.3g2',
@@ -117,7 +119,7 @@ function pick(
     // Not in the HTMLInputElement typings, but supported by every target browser.
     (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
   } else {
-    input.accept = opts.accept ?? ACCEPT;
+    input.accept = opts.accept ?? MEDIA_ACCEPT;
   }
   input.multiple = opts.multiple ?? true;
   input.style.display = 'none';
