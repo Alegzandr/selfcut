@@ -46,19 +46,28 @@ const COPY_TO_MKV = ['-c', 'copy', '-f', 'matroska', REMUX_OUTPUT];
  * came up is not a property of this file, and the caller has to tell "the
  * converter is down" apart from "this file is not media", because they are
  * different messages and only one of them is worth a retry.
+ *
+ * Rejects with FFmpegCanceled when `signal` aborts: the remux reads the whole
+ * file, so it is the one part of an import worth being able to stop.
  */
 export async function remuxUnreadableContainer(
   file: File,
-  { onProgress }: { onProgress?: (progress: FFmpegProgress) => void } = {},
+  {
+    onProgress,
+    signal,
+  }: { onProgress?: (progress: FFmpegProgress) => void; signal?: AbortSignal } = {},
 ): Promise<File | null> {
   const run = (args: string[]) =>
-    runFFmpegJob({ file, args, outputs: [REMUX_OUTPUT], onProgress });
+    runFFmpegJob({ file, args, outputs: [REMUX_OUTPUT], onProgress, signal });
 
   let bytes: Uint8Array;
   try {
     [bytes] = (await run([...MAP_AV_SUBS, ...COPY_TO_MKV])) as [Uint8Array];
   } catch (err) {
     if (err instanceof FFmpegLoadFailed) throw err;
+    // Canceled, not failed: retrying would restart the very read the caller
+    // just asked to stop, and null would report the file as unusable.
+    if (signal?.aborted) throw err;
     // A stream refused the copy - almost always a subtitle codec Matroska will
     // not carry as-is. Retry with the picture and sound alone: getting the file
     // onto the timeline is what matters, and losing an embedded caption track to
@@ -68,6 +77,7 @@ export async function remuxUnreadableContainer(
       [bytes] = (await run([...MAP_AV, ...COPY_TO_MKV])) as [Uint8Array];
     } catch (retryErr) {
       if (retryErr instanceof FFmpegLoadFailed) throw retryErr;
+      if (signal?.aborted) throw retryErr;
       // ffmpeg cannot demux it either: this is not media the app can use.
       console.warn('container remux failed', retryErr);
       return null;
