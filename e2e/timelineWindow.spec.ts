@@ -71,8 +71,11 @@ test('a long cut renders stand-ins off screen and real clips where it matters', 
   await expect(page.locator('[data-clip-id="win-290"]')).not.toHaveAttribute('data-clip-stub');
   await expect(page.locator('[data-clip-id="win-290"]')).toHaveAttribute('aria-pressed', 'true');
 
-  // Reached by scrolling and pressed at once: the press lands on the clip.
-  await page.locator('[data-clip-id="win-200"]').click();
+  // Reached by scrolling and pressed at once: the press lands on the clip,
+  // whether the window has caught up yet or not. Near the top edge, because
+  // the middle of a real clip is its volume line, which takes the press for
+  // itself.
+  await page.locator('[data-clip-id="win-200"]').click({ position: { x: 30, y: 5 } });
   await expect(page.locator('[data-clip-id="win-200"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-clip-id="win-200"]')).not.toHaveAttribute('data-clip-stub');
 });

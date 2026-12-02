@@ -48,16 +48,14 @@ const ClipStub = memo(function ClipStub({
       data-clip-kind={trackKind}
       data-clip-stub
       aria-hidden="true"
-      // A programmatic scroll can put a stub under the pointer for the frame it
-      // takes the window to catch up. A click in that frame still means "this
-      // clip": selecting it makes it real, where doing nothing would swallow
-      // the click whole. On the click and not the press, because selecting
-      // swaps this element out, and a press and release that land on two
-      // different elements reach the lane as a click on empty space.
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => {
+      // A scroll can put a stub under the pointer for the frame it takes the
+      // window to catch up. A press in that frame still means "this clip", and
+      // selecting it is what makes it real. On the press, not the click: the
+      // window usually catches up between the two, and a press and a release
+      // that land on two different elements are no click on either of them.
+      onPointerDown={(e) => {
         e.stopPropagation();
-        useStore.getState().selectClip(clip.id);
+        if (e.button === 0) useStore.getState().selectClip(clip.id);
       }}
       className={`absolute top-1 bottom-1 rounded-md border border-transparent ${trackKind === 'video' ? 'bg-blue-950' : 'bg-emerald-950'}`}
       style={{ left, width }}
