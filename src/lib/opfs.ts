@@ -72,10 +72,65 @@ const SCRATCH_MARGIN_BYTES = 8 * 1024 * 1024;
 export function scratchShortfall(
   estimatedBytes: number,
   room: number | null,
+  probe: ScratchProbe = 'unknown',
 ): { needed: number; available: number } | null {
+  const needed = scratchNeeded(estimatedBytes);
+  // The reservation is the browser actually setting the bytes aside, so it
+  // outranks the estimate both ways. `estimate()` has been seen reporting a
+  // kilobyte of room on an origin that had just been cleared and had gigabytes
+  // free, which refused every export outright.
+  if (probe === 'fits') return null;
+  if (probe === 'full') return { needed, available: Math.min(room ?? 0, needed) };
   if (room === null) return null;
-  const needed = Math.ceil(estimatedBytes * (1 + SCRATCH_MARGIN_RATIO)) + SCRATCH_MARGIN_BYTES;
   return needed > room ? { needed, available: room } : null;
+}
+
+/** Bytes to set aside for a render estimated at `estimatedBytes`, margin included. */
+export function scratchNeeded(estimatedBytes: number): number {
+  return Math.ceil(estimatedBytes * (1 + SCRATCH_MARGIN_RATIO)) + SCRATCH_MARGIN_BYTES;
+}
+
+/**
+ * What reserving the render's room in its scratch file said: it fit, the
+ * browser refused it for lack of quota, or the check could not be made.
+ */
+export type ScratchProbe = 'fits' | 'full' | 'unknown';
+
+/**
+ * Ask the browser for `bytes` of room in the scratch file, then give it back.
+ *
+ * Unlike `estimate()`, which browsers round and pad and which can be plainly
+ * wrong, growing a file is checked against the real quota. The write goes
+ * through a writable stream that is aborted, never closed, so nothing is
+ * committed and the file stays empty for the render. 'unknown' where the main
+ * thread has no `createWritable` (older Safari), or on any error that is not
+ * about quota.
+ */
+export async function probeScratchRoom(
+  handle: FileSystemFileHandle,
+  bytes: number,
+): Promise<ScratchProbe> {
+  const open = (handle as { createWritable?: () => Promise<FileSystemWritableFileStream> })
+    .createWritable;
+  if (typeof open !== 'function') return 'unknown';
+  let writable: FileSystemWritableFileStream;
+  try {
+    writable = await open.call(handle);
+  } catch (err) {
+    return isQuotaError(err) ? 'full' : 'unknown';
+  }
+  try {
+    await writable.truncate(bytes);
+    return 'fits';
+  } catch (err) {
+    return isQuotaError(err) ? 'full' : 'unknown';
+  } finally {
+    await writable.abort().catch(() => undefined);
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  return !!err && (err as { name?: unknown }).name === 'QuotaExceededError';
 }
 
 /**

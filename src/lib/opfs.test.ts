@@ -47,6 +47,17 @@ describe('scratchShortfall', () => {
     expect(shortfall!.needed).toBeGreaterThan(1000 * MB);
   });
 
+  it('trusts a successful reservation over an estimate that says there is no room', () => {
+    // A freshly cleared origin has been seen reporting about 1 KB of room.
+    expect(scratchShortfall(25 * MB, 1024, 'fits')).toBeNull();
+  });
+
+  it('refuses when the reservation was refused, whatever the estimate says', () => {
+    const shortfall = scratchShortfall(25 * MB, 10_000 * MB, 'full');
+    expect(shortfall).not.toBeNull();
+    expect(shortfall!.available).toBeLessThanOrEqual(shortfall!.needed);
+  });
+
   it('asks for a margin over the estimate, which an encoder only roughly holds', () => {
     // Exactly the estimate is not enough room.
     expect(scratchShortfall(1000 * MB, 1000 * MB)).not.toBeNull();

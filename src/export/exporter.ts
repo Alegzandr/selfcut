@@ -11,6 +11,8 @@ import {
   discardExportScratch,
   openExportScratch,
   readExportScratch,
+  probeScratchRoom,
+  scratchNeeded,
   scratchRoom,
   scratchShortfall,
   sweepExportScratch,
@@ -326,9 +328,11 @@ export function startExport(
         // sweeps the previous exports' files out of the same quota. A render
         // that cannot fit is refused here, with the two figures, rather than
         // left to die on a write an hour in.
+        const estimated = estimatedOutputBytes(preset, durationMs);
         const shortfall = scratchShortfall(
-          estimatedOutputBytes(preset, durationMs),
+          estimated,
           await scratchRoom(),
+          await probeScratchRoom(opened.handle, scratchNeeded(estimated)),
         );
         if (shortfall) {
           throw new Error(
