@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchToBlobURL } from './ffmpeg';
+import { canTryMultiThreadedCore, fetchToBlobURL, isGeckoUserAgent } from './ffmpeg';
 
 /**
  * Regression guard on the core download.
@@ -86,5 +86,40 @@ describe('fetchToBlobURL', () => {
     await expect(
       fetchToBlobURL('/ffmpeg/core.js', 'text/javascript', () => {}),
     ).rejects.toThrow('HTTP 404');
+  });
+});
+
+/**
+ * Which core a session starts with.
+ *
+ * The multi-threaded core deadlocks while loading in Gecko (its worker blocks
+ * on a thread pool Gecko will not start under a blocked parent), which turned
+ * every audio conversion on Firefox into a minute of waiting and a failure.
+ */
+describe('canTryMultiThreadedCore', () => {
+  const FIREFOX = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0';
+  const CHROME =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const SAFARI =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+  it('tries threads on an isolated Chromium or WebKit page', () => {
+    expect(canTryMultiThreadedCore(true, CHROME, false)).toBe(true);
+    expect(canTryMultiThreadedCore(true, SAFARI, false)).toBe(true);
+  });
+
+  it('never tries threads on Gecko, isolated or not', () => {
+    expect(isGeckoUserAgent(FIREFOX)).toBe(true);
+    expect(canTryMultiThreadedCore(true, FIREFOX, false)).toBe(false);
+  });
+
+  it('does not mistake "like Gecko" for Gecko', () => {
+    expect(isGeckoUserAgent(CHROME)).toBe(false);
+    expect(isGeckoUserAgent(SAFARI)).toBe(false);
+  });
+
+  it('needs isolation, and stops trying once the core refused to load', () => {
+    expect(canTryMultiThreadedCore(false, CHROME, false)).toBe(false);
+    expect(canTryMultiThreadedCore(true, CHROME, true)).toBe(false);
   });
 });

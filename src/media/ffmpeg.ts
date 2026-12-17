@@ -26,7 +26,9 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg';
  * Two builds ship: the single-threaded one, which runs anywhere, and the
  * multi-threaded one, which needs the page to be crossOriginIsolated (see
  * `src/app/coop.ts`) and is roughly three times faster on the codecs this module
- * exists for. Only one is ever fetched - the choice is made once, at load time.
+ * exists for. Normally only one is ever fetched: the single-threaded build is
+ * downloaded on an isolated page only when the multi-threaded one would not come
+ * up (see `loadFFmpeg`).
  */
 const CORE_BASE = `${import.meta.env.BASE_URL}ffmpeg`;
 const CORE_MT_BASE = `${import.meta.env.BASE_URL}ffmpeg-mt`;
@@ -48,13 +50,59 @@ const MAX_THREADS = 4;
 const RESERVED_CORES = 2;
 
 /**
- * Threads to pass to a job, or null when the runtime is single-threaded.
+ * Whether a user agent is Gecko (Firefox and its forks).
  *
- * Read at call time rather than at module load: the page only becomes isolated
- * after the service worker has taken over, which happens on a later navigation.
+ * Gecko cannot run the multi-threaded core at all: it deadlocks while loading.
+ * The core's glue instantiates itself synchronously inside @ffmpeg/ffmpeg's
+ * worker and blocks that worker until its pthread pool reports in - and Gecko
+ * does not start a nested worker while its parent worker is blocked. The pool
+ * never arrives, the load never settles, and the only symptom was a minute of
+ * "downloading" followed by a failed transcode (seen on Firefox 162, where the
+ * single-threaded core loads in a fraction of a second on the same page).
+ *
+ * Matched on the `Gecko/<date>` token, which only Gecko sends: Chromium and
+ * WebKit say "like Gecko", with no slash.
  */
-export function ffmpegThreads(): number | null {
-  if (!globalThis.crossOriginIsolated) return null;
+export function isGeckoUserAgent(userAgent: string): boolean {
+  return /\bGecko\/\d/.test(userAgent);
+}
+
+/**
+ * Set once the multi-threaded core has failed to come up in this session.
+ *
+ * The Gecko check covers the one engine known to hang; this covers the ones
+ * nobody has met yet. Not persisted: a later version of the browser may well
+ * load it, and finding out again costs one bounded wait (CORE_MT_INIT_MS).
+ */
+let multiThreadRefused = false;
+
+/**
+ * Whether the multi-threaded core is worth trying, from what is known up front.
+ * Pure, for the tests: the module calls it with the live environment.
+ */
+export function canTryMultiThreadedCore(
+  isolated: boolean,
+  userAgent: string,
+  refused: boolean,
+): boolean {
+  return isolated && !refused && !isGeckoUserAgent(userAgent);
+}
+
+function multiThreadedCoreUsable(): boolean {
+  return canTryMultiThreadedCore(
+    !!globalThis.crossOriginIsolated,
+    globalThis.navigator?.userAgent ?? '',
+    multiThreadRefused,
+  );
+}
+
+/**
+ * Threads to pass to a job run on the multi-threaded core.
+ *
+ * Only meaningful for that build: the single-threaded one is never handed a
+ * thread count, whatever this would say (see `LoadedFFmpeg.threads`).
+ */
+function ffmpegThreads(): number {
   const cores = navigator.hardwareConcurrency || 4;
   return Math.max(2, Math.min(MAX_THREADS, cores - RESERVED_CORES));
 }
@@ -80,6 +128,14 @@ const MOUNT_DIR = '/mount';
  */
 const CORE_STALL_MS = 45_000;
 const CORE_INIT_MS = 60_000;
+/**
+ * INIT for the multi-threaded core, much shorter because missing it is not the
+ * end: the single-threaded core is tried next. It comes up in under half a
+ * second in Chromium (0.4 s measured, against 0.15 s single-threaded), so this
+ * leaves a slow machine forty times that before giving up on threads - and
+ * caps what a browser that hangs on it costs the user at this wait.
+ */
+const CORE_MT_INIT_MS = 15_000;
 
 /**
  * Reject if `promise` has not settled in `ms`. The timer is always cleared, so a
@@ -119,6 +175,12 @@ export interface FFmpegProgress {
 interface LoadedFFmpeg {
   ffmpeg: FFmpeg;
   workerFs: string;
+  /**
+   * `-threads` for its jobs, or null on the single-threaded core. Carried by the
+   * instance rather than re-derived per job: which core actually loaded is only
+   * known once loading is over, the fallback included.
+   */
+  threads: number | null;
 }
 
 let ffmpegPromise: Promise<LoadedFFmpeg> | null = null;
@@ -131,11 +193,14 @@ let ffmpegPromise: Promise<LoadedFFmpeg> | null = null;
  * cancel-then-retry costs a fresh instance, not another 32 MB round trip
  * through fetch, a second full copy in memory and a re-blob of both files.
  */
-let coreURLsPromise: Promise<{
+interface CoreURLs {
   coreURL: string;
   wasmURL: string;
   workerURL?: string;
-}> | null = null;
+}
+
+/** Keyed by build: after a fallback both have been fetched, and either may be asked for again. */
+const coreURLsPromises = new Map<'mt' | 'st', Promise<CoreURLs>>();
 
 /**
  * Subscribers to the one-time core download. Kept module side so a second job
@@ -203,14 +268,15 @@ export async function fetchToBlobURL(
  * byte progress out of the 32 MB download. They end up as blob: URLs, which the
  * CSP allows in script-src for exactly this.
  *
- * Which build gets fetched is decided here and never revisited: a page that is
- * not isolated will not become so without a navigation, and one that is will
- * not lose it.
+ * The caller picks the build (see `loadFFmpeg`); the single-threaded one is
+ * only fetched on a page that is not isolated, or after the multi-threaded one
+ * failed to come up.
  */
-function loadCoreURLs(): Promise<{ coreURL: string; wasmURL: string; workerURL?: string }> {
-  if (!coreURLsPromise) {
-    coreURLsPromise = (async () => {
-      const mt = ffmpegThreads() != null;
+function loadCoreURLs(mt: boolean): Promise<CoreURLs> {
+  const build = mt ? 'mt' : 'st';
+  let promise = coreURLsPromises.get(build);
+  if (!promise) {
+    promise = (async () => {
       const base = mt ? CORE_MT_BASE : CORE_BASE;
       const jsURL = `${base}/ffmpeg-core.js`;
       const binURL = `${base}/ffmpeg-core.wasm`;
@@ -252,11 +318,40 @@ function loadCoreURLs(): Promise<{ coreURL: string; wasmURL: string; workerURL?:
       return { coreURL, wasmURL, ...(workerURL ? { workerURL } : {}) };
     })().catch((err) => {
       // A failed download must not poison the session: let the next attempt retry.
-      coreURLsPromise = null;
+      coreURLsPromises.delete(build);
       throw err;
     });
+    coreURLsPromises.set(build, promise);
   }
-  return coreURLsPromise;
+  return promise;
+}
+
+/**
+ * Bring one build up from its blob: URLs, or throw.
+ *
+ * A load that misses its deadline is terminated, not just abandoned. A hung
+ * instance holds its worker and, for the multi-threaded build, a fixed 1 GB of
+ * shared wasm memory: walking away from it left both alive until the page was
+ * reloaded.
+ */
+async function startCore(FFmpegCtor: typeof FFmpeg, urls: CoreURLs, mt: boolean): Promise<FFmpeg> {
+  const ffmpeg = new FFmpegCtor();
+  try {
+    // The failure this catches is the core refusing to come up at all, which
+    // it does by hanging rather than throwing - a thread it cannot spawn, a
+    // wasm it cannot fetch. Naming the build in the message is the whole
+    // point: single-threaded and multi-threaded fail for different reasons,
+    // and which one ran is not otherwise visible from a bug report.
+    await withDeadline(
+      ffmpeg.load(urls),
+      mt ? CORE_MT_INIT_MS : CORE_INIT_MS,
+      `ffmpeg core (${mt ? 'multi' : 'single'}-threaded) never finished loading`,
+    );
+    return ffmpeg;
+  } catch (err) {
+    ffmpeg.terminate();
+    throw err;
+  }
 }
 
 /**
@@ -268,19 +363,23 @@ function loadFFmpeg(): Promise<LoadedFFmpeg> {
   if (!ffmpegPromise) {
     ffmpegPromise = (async () => {
       const { FFmpeg, FFFSType } = await import('@ffmpeg/ffmpeg');
-      const urls = await loadCoreURLs();
-      const ffmpeg = new FFmpeg();
-      // The failure this catches is the core refusing to come up at all, which
-      // it does by hanging rather than throwing - a thread it cannot spawn, a
-      // wasm it cannot fetch. Naming the build in the message is the whole
-      // point: single-threaded and multi-threaded fail for different reasons,
-      // and which one ran is not otherwise visible from a bug report.
-      await withDeadline(
-        ffmpeg.load(urls),
-        CORE_INIT_MS,
-        `ffmpeg core (${ffmpegThreads() != null ? 'multi' : 'single'}-threaded) never finished loading`,
-      );
-      return { ffmpeg, workerFs: FFFSType.WORKERFS };
+      const workerFs = FFFSType.WORKERFS;
+      if (multiThreadedCoreUsable()) {
+        // Outside the try: a download that fails is the network, not the build,
+        // and fetching the other 32 MB would only fail the same way, slower.
+        const urls = await loadCoreURLs(true);
+        try {
+          return { ffmpeg: await startCore(FFmpeg, urls, true), workerFs, threads: ffmpegThreads() };
+        } catch (err) {
+          // Threads are a speedup, not a requirement: the single-threaded core
+          // does the same job. Remember the refusal so the next job (or the
+          // next instance, after a cancel) does not wait for it all over again.
+          multiThreadRefused = true;
+          console.warn('multi-threaded ffmpeg core unavailable, using the single-threaded one', err);
+        }
+      }
+      const urls = await loadCoreURLs(false);
+      return { ffmpeg: await startCore(FFmpeg, urls, false), workerFs, threads: null };
     })().catch((err) => {
       // A failed load must not poison the session: let the next attempt retry.
       ffmpegPromise = null;
@@ -293,7 +392,7 @@ function loadFFmpeg(): Promise<LoadedFFmpeg> {
 /**
  * Drop the cached instance. Terminating kills the worker, so the handle is dead
  * and the next job has to build a fresh one - but not download anything: the
- * blob: URLs the module was instantiated from survive in `coreURLsPromise`.
+ * blob: URLs the module was instantiated from survive in `coreURLsPromises`.
  */
 function discardFFmpeg(): void {
   ffmpegPromise = null;
@@ -451,7 +550,7 @@ export function runFFmpegJob({
     } finally {
       downloadListeners.delete(onDownload);
     }
-    const { ffmpeg, workerFs } = loaded;
+    const { ffmpeg, workerFs, threads } = loaded;
     if (signal?.aborted) throw new FFmpegCanceled();
 
     report('converting', 0);
@@ -474,7 +573,6 @@ export function runFFmpegJob({
       await ffmpeg.mount(workerFs as never, { files: [file] }, MOUNT_DIR);
       mounted = true;
 
-      const threads = ffmpegThreads();
       const code = await execOrDiscard(ffmpeg, [
         // Every log line crosses the worker boundary as its own postMessage,
         // and a long transcode emits thousands of them for nobody to read.

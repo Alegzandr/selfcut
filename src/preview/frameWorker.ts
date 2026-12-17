@@ -72,6 +72,27 @@ async function createSink(input: Input): Promise<VideoSampleSink | null> {
 }
 
 /**
+ * How long one fetch may go without progress before it is declared stalled.
+ *
+ * A hardware decoder can stop answering without failing: no output, no error,
+ * the promise simply never settles (a hardware decoder whose pool of output
+ * surfaces is starved can do this). Before this the cursor stayed `busy` for good,
+ * every later request only overwrote `pending`, and that clip never showed
+ * another frame - silently, so nothing on the main thread ever tried to
+ * recover it.
+ *
+ * Generous, because a false alarm costs a rebuilt cursor and a repeated seek:
+ * the slowest honest fetch is a seek that has to decode a whole GOP from its
+ * keyframe, and a 4K GOP of several seconds (screen recorders default to long
+ * keyframe intervals) through a software decoder takes a couple of seconds on
+ * a modest machine. Ten seconds is several times that, and still short enough
+ * that a hung decoder is replaced while the user is looking at the clip. The
+ * clock restarts on every frame a sequential fetch pulls (see `kick`), so a
+ * long catch-up that keeps making progress is never mistaken for a hang.
+ */
+const FETCH_STALL_MS = 10_000;
+
+/**
  * Worker-side clone of the old main-thread FrameCursor: coalesced requests
  * (a decode in flight keeps only the latest asked time), sequential iterator
  * for playback vs random access for scrub. The only behavioral difference is
@@ -84,6 +105,17 @@ class WorkerCursor {
   private busy = false;
   private pending: { sourceSec: number; sequential: boolean; blend: boolean } | null = null;
   private disposed = false;
+  /**
+   * The fetch in flight was declared stalled by the watchdog. Final: the main
+   * thread has been told, and replaces this cursor (a `create` for the same id
+   * disposes it). Until then, and whenever the hung promise settles - if it
+   * ever does - this cursor must neither post a frame, which would be a stale
+   * picture under the id of its replacement, nor report a second failure.
+   */
+  private stalled = false;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+  /** Inputs are refcounted: this cursor gives its reference back exactly once. */
+  private released = false;
 
   private iterator: AsyncGenerator<VideoSample, void, unknown> | null = null;
   private iteratorDone = false;
@@ -108,6 +140,8 @@ class WorkerCursor {
     // While blending, the same pair of frames answers several consecutive
     // instants with a different weight each time, so an identical `sourceSec`
     // is the only request that can be skipped.
+    // A stalled cursor answers nothing more: its replacement is on its way.
+    if (this.stalled || this.disposed) return;
     if (!sequential && !this.busy && this.current && sourceSec === this.lastSec) return;
     if (this.busy) {
       this.pending = { sourceSec, sequential, blend };
@@ -124,7 +158,10 @@ class WorkerCursor {
    * frame is the unblended behaviour, unchanged.
    */
   private emit(targetSec?: number): void {
-    if (!this.current) return;
+    // A disposed or stalled cursor's id now belongs to its replacement on the
+    // main thread: a late picture from here would be shown as if it were the
+    // answer to the replacement's request.
+    if (!this.current || this.disposed || this.stalled) return;
     const frame = this.current.toVideoFrame();
     const transfer: Transferable[] = [frame];
     let next: VideoFrame | undefined;
@@ -158,7 +195,40 @@ class WorkerCursor {
     );
   }
 
+  /** (Re)arm the stall watchdog: the fetch in flight has just made progress. */
+  private kick(): void {
+    if (this.stalled || this.disposed) return;
+    if (this.watchdog !== null) clearTimeout(this.watchdog);
+    this.watchdog = setTimeout(() => this.stall(), FETCH_STALL_MS);
+  }
+
+  /**
+   * The fetch in flight has made no progress for `FETCH_STALL_MS`: hand the
+   * problem to the main thread, whose ladder (rebuild the cursor, then restart
+   * the worker) is the only thing that can build a decoder that works.
+   */
+  private stall(): void {
+    this.watchdog = null;
+    if (this.disposed || this.stalled) return;
+    this.stalled = true;
+    this.pending = null;
+    // Give back the frames this cursor holds now rather than when (if) the
+    // hung decode settles: a starved surface pool is the usual cause of the
+    // hang, and these are surfaces out of that pool. Nulled, so the code still
+    // suspended in `fetch` finds nothing to close twice.
+    this.current?.close();
+    this.current = null;
+    this.lookahead?.close();
+    this.lookahead = null;
+    post({
+      type: 'decodeFailed',
+      cursorId: this.cursorId,
+      detail: `decode stalled (no progress for ${FETCH_STALL_MS / 1000} s)`,
+    });
+  }
+
   private async fetch(sourceSec: number, sequential: boolean, blend: boolean): Promise<void> {
+    this.kick();
     try {
       const sink = await this.sinkPromise;
       if (sink && !this.disposed) {
@@ -172,7 +242,7 @@ class WorkerCursor {
       // every decoder in this worker with it. Left silent, the cursor keeps its
       // last frame (or none at all) for the rest of the session while the main
       // thread waits for a picture that cannot come. See DecodeFailedMessage.
-      if (!this.disposed) {
+      if (!this.disposed && !this.stalled) {
         post({
           type: 'decodeFailed',
           cursorId: this.cursorId,
@@ -180,6 +250,8 @@ class WorkerCursor {
         });
       }
     } finally {
+      if (this.watchdog !== null) clearTimeout(this.watchdog);
+      this.watchdog = null;
       this.busy = false;
       if (this.disposed) {
         this.releaseAll();
@@ -227,7 +299,9 @@ class WorkerCursor {
     // the preview is where the cadence of a render gets judged, so both paths
     // have to land on the same frame.
     let advanced = false;
-    while (!this.iteratorDone) {
+    // Stops early on a cursor that was given up on while this walk was
+    // suspended: nobody will see where it lands.
+    while (!this.iteratorDone && !this.stalled && !this.disposed) {
       if (!this.lookahead) {
         const { value, done } = await this.iterator.next();
         if (done || !value) {
@@ -240,6 +314,8 @@ class WorkerCursor {
         // (VideoFrame refcount) and makes that stray close() a no-op.
         this.lookahead = value.clone();
         value.close();
+        // A frame came out: the decoder is alive, however long the walk.
+        this.kick();
       }
       if (!this.restarted && this.current && !this.shouldAdvance(sourceSec, blend)) break;
       this.restarted = false;
@@ -297,6 +373,8 @@ class WorkerCursor {
   }
 
   private releaseAll(): void {
+    if (this.released) return;
+    this.released = true;
     void this.stopIterator();
     this.current?.close();
     this.current = null;
@@ -306,7 +384,16 @@ class WorkerCursor {
   dispose(): void {
     this.disposed = true;
     this.pending = null;
-    // If a fetch is in flight, it releases everything on completion.
+    if (this.watchdog !== null) clearTimeout(this.watchdog);
+    this.watchdog = null;
+    // If a fetch is in flight, it releases everything on completion - the
+    // iterator and the sink are still in use by it, and tearing them down
+    // underneath it is how a decode turns into a throw in the middle of
+    // mediabunny. For a fetch that is truly hung (stalled, and never settles)
+    // that completion never comes: this cursor's reference to the shared Input
+    // is leaked, and the Input outlives the clip. Accepted - one demuxer per
+    // hung decoder, which the worker restart that usually follows reclaims
+    // wholesale, against releasing an Input a suspended decode may still read.
     if (!this.busy) this.releaseAll();
   }
 }
@@ -316,6 +403,9 @@ const cursors = new Map<string, WorkerCursor>();
 self.onmessage = (event: MessageEvent<PreviewWorkerRequest>) => {
   const msg = event.data;
   if (msg.type === 'create') {
+    // Also how a stalled cursor is replaced: disposing it is safe while its
+    // fetch is still hung (see `WorkerCursor.dispose`), and the new cursor
+    // shares the Input but builds its own sink, hence its own decoder.
     cursors.get(msg.cursorId)?.dispose();
     cursors.set(msg.cursorId, new WorkerCursor(msg.cursorId, msg.assetId, acquireInput(msg.assetId, msg.file)));
   } else if (msg.type === 'request') {
