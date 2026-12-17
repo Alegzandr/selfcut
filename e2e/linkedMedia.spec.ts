@@ -189,12 +189,18 @@ test('a link waiting on its permission is reopened by one click', async ({ page 
   expect(await page.evaluate(() => (window as unknown as { permissionAsks?: number }).permissionAsks)).toBe(1);
 
   const store = await appModuleUrl(page, '/src/store/store.ts');
-  const disconnected = await page.evaluate(async (url) => {
-    const { useStore } = (await import(url)) as {
-      useStore: { getState: () => { assets: Record<string, { disconnected?: boolean }> } };
-    };
-    return Object.values(useStore.getState().assets).map((a) => a.disconnected === true);
-  }, store);
-  expect(disconnected).toEqual([false]);
+  // Polled: the banner goes as soon as the permission is granted, but the asset
+  // is only marked connected once its file has been read back, a beat later -
+  // reading it once raced that under parallel load.
+  await expect
+    .poll(() =>
+      page.evaluate(async (url) => {
+        const { useStore } = (await import(url)) as {
+          useStore: { getState: () => { assets: Record<string, { disconnected?: boolean }> } };
+        };
+        return Object.values(useStore.getState().assets).map((a) => a.disconnected === true);
+      }, store),
+    )
+    .toEqual([false]);
   expect(await originalSize(page)).toBe(BYTES.length);
 });
