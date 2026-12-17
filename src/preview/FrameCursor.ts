@@ -29,7 +29,7 @@ export function liveCursorCount(): number {
 }
 
 /**
- * Restarts attempted before the preview gives up on decoding.
+ * Restarts attempted, back to back, before the preview goes dormant.
  *
  * A worker dies from a bad frame, a driver reset, or an out-of-memory kill.
  * Before this, none of that was observed at all: only `onmessage` was
@@ -38,7 +38,14 @@ export function liveCursorCount(): number {
  * posting requests into a void.
  *
  * Bounded, because a worker that dies on every boot must not become an
- * infinite respawn loop eating the machine.
+ * infinite respawn loop eating the machine. But running out of restarts used
+ * to mean giving up for the rest of the session, and the restarts were
+ * immediate: a transient condition - the browser's media or GPU process
+ * restarting, a burst of decode errors while memory is tight - burnt all three
+ * in well under a second, and the preview stayed black until a page refresh
+ * while the export, which builds its own decoders, worked fine. So the
+ * restarts are spaced (`restartDelayMs`) and the budget running out only puts
+ * the preview to sleep for a while (`dormantCooldownMs`), never for good.
  */
 const MAX_WORKER_RESTARTS = 3;
 let workerRestarts = 0;
@@ -51,6 +58,45 @@ let lastRestartAt = 0;
  * decoder) and ended preview decoding for the rest of the session.
  */
 const WORKER_HEALTHY_MS = 30_000;
+
+/** Delay before the first re-spawn; each further one waits four times longer. */
+const RESTART_BASE_DELAY_MS = 500;
+
+/**
+ * How long to wait before re-spawning the worker for the `restart`-th time in
+ * a row (1-based): 0.5 s, 2 s, 8 s.
+ *
+ * Not zero even for the first one. What kills every decoder at once is
+ * usually the browser's media process going away, and a worker re-spawned in
+ * the same tick builds its decoders against a process that is still coming
+ * back - which is how three restarts used to be spent in a few hundred
+ * milliseconds. Half a second is invisible next to the crash itself (the last
+ * picture stays on screen meanwhile); eight seconds by the third is long
+ * enough for a driver reset or a GPU process restart to have finished.
+ */
+export function restartDelayMs(restart: number): number {
+  return RESTART_BASE_DELAY_MS * 4 ** Math.max(0, restart - 1);
+}
+
+/** First dormancy cooldown; doubled per consecutive episode, up to the cap. */
+const DORMANT_BASE_COOLDOWN_MS = 15_000;
+const DORMANT_MAX_COOLDOWN_MS = 60_000;
+
+/**
+ * How long the preview stays dormant after spending its restart budget for the
+ * `episode`-th time without having recovered in between (0-based): 15 s, 30 s,
+ * then 60 s for good.
+ *
+ * Long enough that a worker dying on every boot costs one short-lived worker
+ * per cooldown (a woken worker that dies before its first picture sends the
+ * preview straight back to sleep) rather than a respawn loop, short enough that a
+ * user still scrubbing after a GPU hiccup gets the picture back without
+ * reaching for the reload button. Capped, because past a minute the wait reads
+ * as "the preview is broken" again, which is the thing this replaces.
+ */
+export function dormantCooldownMs(episode: number): number {
+  return Math.min(DORMANT_MAX_COOLDOWN_MS, DORMANT_BASE_COOLDOWN_MS * 2 ** Math.max(0, episode));
+}
 
 /**
  * Times a single cursor rebuilds itself on the SAME worker before the failure
@@ -67,20 +113,60 @@ const WORKER_HEALTHY_MS = 30_000;
  * recovery that actually works.
  */
 const MAX_CURSOR_REOPENS = 2;
-/** True once restarting has been given up on, so `send` stops trying. */
-let decodingDead = false;
 
-/** Whether the preview decoder has failed for good (drives the UI warning). */
-export function isDecodingDead(): boolean {
-  return decodingDead;
+/**
+ * How long a cursor that has never produced a frame, and has spent its
+ * rebuilds, waits before a new request may rebuild it once more.
+ *
+ * Such a cursor is not escalated to a worker restart (see `decodeFailed`), but
+ * it used to stay on its last, failed worker-side cursor for good - and one
+ * whose decode had hung there answered nothing ever again, so the clip was
+ * blank for the rest of the session. Ten seconds, and only on a request (the
+ * user is looking at that clip), keeps a genuinely undecodable source down to
+ * one cheap rebuild per ten seconds of scrubbing over it.
+ */
+const CURSOR_RETRY_MS = 10_000;
+
+/** Pending re-spawn of the worker; requests are held back (not lost) meanwhile. */
+let restartTimer: ReturnType<typeof setTimeout> | null = null;
+/** Set once the restart budget is spent: no worker until `dormantUntil`. */
+let dormant = false;
+let dormantUntil = 0;
+/** Dormancy episodes since the preview last proved healthy; drives the cooldown. */
+let dormantEpisodes = 0;
+/**
+ * The worker running now was woken from dormancy and has not delivered a
+ * picture yet. If it dies before it does, the stack is still broken: straight
+ * back to sleep, no fresh round of restarts.
+ */
+let probing = false;
+/** The user has been told about the current dormancy episode. */
+let dormancyReported = false;
+
+/**
+ * Whether preview decoding is dormant: its restarts are spent and it is
+ * waiting out a cooldown before the next request tries a fresh worker. Never
+ * permanent - it ends on its own at the first request past the cooldown.
+ */
+export function isDecodingDormant(): boolean {
+  return dormant;
 }
 
-function ensureWorker(): Worker | null {
-  if (decodingDead) return null;
+function ensureWorker(): Worker {
   if (!worker) {
-    worker = new Worker(new URL('./frameWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<PreviewWorkerResponse>) => {
+    const spawned = new Worker(new URL('./frameWorker.ts', import.meta.url), { type: 'module' });
+    worker = spawned;
+    spawned.onmessage = (event: MessageEvent<PreviewWorkerResponse>) => {
       const msg = event.data;
+      // A message the terminated predecessor had already queued: its frames
+      // are ours to close, its failures are no longer anybody's business.
+      if (worker !== spawned) {
+        if (msg.type === 'frame') {
+          msg.frame.close();
+          msg.next?.close();
+        }
+        return;
+      }
       const proxy = proxies.get(msg.cursorId);
       if (msg.type === 'decodeFailed') {
         proxy?.decodeFailed(msg.detail);
@@ -99,14 +185,16 @@ function ensureWorker(): Worker | null {
     // An uncaught throw inside the worker. Without this handler the exception
     // is swallowed by the worker's own scope and nothing on this side ever
     // learns the decoder stopped.
-    worker.onerror = (event) => {
+    spawned.onerror = (event) => {
       event.preventDefault?.();
+      if (worker !== spawned) return;
       restartWorker(event instanceof ErrorEvent ? (event.message ?? 'worker error') : 'worker error');
     };
     // A message that could not be deserialized: rarer, but it means this
     // worker's protocol and ours have diverged, which no retry will fix on its
     // own - restarting at least reloads the module.
-    worker.onmessageerror = () => {
+    spawned.onmessageerror = () => {
+      if (worker !== spawned) return;
       restartWorker('undeserializable message from the frame worker');
     };
   }
@@ -114,15 +202,26 @@ function ensureWorker(): Worker | null {
 }
 
 /**
- * Rebuild the worker and re-open every live cursor on it.
+ * Re-open every live cursor on the (lazily spawned) worker.
  *
  * The proxies survive the worker: the playback engine holds them, keyed by clip,
  * and knows nothing about workers. So the recovery is invisible from above -
  * each cursor re-creates itself and re-asks for the frame it last wanted, and
  * the next rAF tick draws.
  */
+function reopenAll(): void {
+  lastRestartAt = performance.now();
+  for (const proxy of proxies.values()) proxy.reopen();
+}
+
+/**
+ * Tear the worker down and schedule its replacement - or, with the restart
+ * budget spent, put the preview to sleep until a later request wakes it.
+ */
 function restartWorker(reason: string): void {
-  if (decodingDead) return;
+  // Already torn down and waiting: whatever this is, the pending recovery
+  // covers it.
+  if (restartTimer !== null || dormant) return;
   const dead = worker;
   worker = null;
   try {
@@ -130,19 +229,62 @@ function restartWorker(reason: string): void {
   } catch {
     /* already gone */
   }
-  if (workerRestarts >= MAX_WORKER_RESTARTS) {
-    decodingDead = true;
-    reportCaughtError('preview.decoder', new Error(`${reason} (giving up after ${workerRestarts} restarts)`));
+  if (probing || workerRestarts >= MAX_WORKER_RESTARTS) {
+    probing = false;
+    dormant = true;
+    const cooldown = dormantCooldownMs(dormantEpisodes++);
+    dormantUntil = performance.now() + cooldown;
+    console.warn(`[preview] frame worker dormant for ${cooldown / 1000} s:`, reason);
+    // Once per episode: a stack that stays broken would otherwise re-report
+    // at every wake-up, and the reporter's dedupe keys on the message text,
+    // which carries the decoder's own detail and so is not stable.
+    if (!dormancyReported) {
+      dormancyReported = true;
+      reportCaughtError(
+        'preview.decoder',
+        new Error(`${reason} (preview decoding paused after ${workerRestarts} restarts, retrying shortly)`),
+      );
+    }
     return;
   }
   workerRestarts++;
-  lastRestartAt = performance.now();
-  console.warn(`[preview] frame worker restarting (${workerRestarts}/${MAX_WORKER_RESTARTS}):`, reason);
-  for (const proxy of proxies.values()) proxy.reopen();
+  const delay = restartDelayMs(workerRestarts);
+  console.warn(
+    `[preview] frame worker restarting in ${delay} ms (${workerRestarts}/${MAX_WORKER_RESTARTS}):`,
+    reason,
+  );
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    reopenAll();
+  }, delay);
 }
 
+/**
+ * Post to the worker - or, while a restart is pending or the preview is
+ * dormant, drop the message on purpose.
+ *
+ * Dropping loses nothing: every proxy records what it wants before sending
+ * (`request` updates `lastSentSec` first, the constructor registers the proxy,
+ * `dispose` unregisters it), and the recovery replays exactly that through
+ * `reopen` - so a request made during the backoff window is the one re-asked.
+ * Spawning a worker here instead would both defeat the backoff and hand the
+ * worker requests for cursors it has never been told to create.
+ */
 function send(message: PreviewWorkerRequest): void {
-  ensureWorker()?.postMessage(message);
+  if (restartTimer !== null) return;
+  if (dormant) {
+    // Lazy on purpose: only a request (someone scrubbing or playing) wakes the
+    // decoder, so a broken stack left alone costs nothing at all.
+    if (performance.now() < dormantUntil) return;
+    dormant = false;
+    probing = true;
+    workerRestarts = 0;
+    console.warn('[preview] frame worker waking from dormancy');
+    // The reopen replays this message along with every other cursor's state.
+    reopenAll();
+    return;
+  }
+  ensureWorker().postMessage(message);
 }
 
 /**
@@ -340,6 +482,11 @@ export class FrameCursor {
   private produced = false;
   /** Rebuilds attempted on the current worker. Reset by any frame that arrives. */
   private reopens = 0;
+  /**
+   * When this cursor ran out of rebuilds without ever producing a frame, or
+   * null. Not a permanent verdict: see `CURSOR_RETRY_MS`.
+   */
+  private gaveUpAt: number | null = null;
 
   /** Everything needed to re-open this cursor on a restarted worker. */
   private readonly open: { assetId: string; file: File };
@@ -357,9 +504,21 @@ export class FrameCursor {
   request(sourceSec: number, sequential: boolean, blend = false): void {
     if (this.disposed) return;
     // Paused on the same time with a frame already shown: nothing to ask for.
+    // Safe across every recovery: a rebuilt cursor is re-asked `lastSentSec`
+    // by `reopen` itself, so skipping the identical request here never leaves
+    // the worker without one.
     if (!sequential && this.current && sourceSec === this.lastSentSec) return;
     this.lastSentSec = sourceSec;
     this.lastBlend = blend;
+    // A cursor that gave up (see `decodeFailed`) gets one more rebuild once it
+    // has rested, on the next request - the rebuild re-asks this very time.
+    if (this.gaveUpAt !== null && performance.now() - this.gaveUpAt >= CURSOR_RETRY_MS) {
+      this.gaveUpAt = null;
+      // One rebuild, not a whole new ladder: if it fails as well, rest again.
+      this.reopens = MAX_CURSOR_REOPENS;
+      this.reopen();
+      return;
+    }
     send({ type: 'request', cursorId: this.id, sourceSec, sequential, blend });
   }
 
@@ -380,7 +539,8 @@ export class FrameCursor {
   }
 
   /**
-   * Re-open on a freshly started worker after a crash. The last shown frame is
+   * Re-open on a freshly started worker after a crash (or, through
+   * `decodeFailed` and `request`, on the same worker). The last shown frame is
    * kept on screen until a new one arrives, so the recovery does not flash
    * black; the last requested time is re-asked for so one does.
    */
@@ -411,8 +571,16 @@ export class FrameCursor {
     // failure deserves the same full ladder of recovery this one got.
     this.produced = true;
     this.reopens = 0;
-    if (workerRestarts > 0 && performance.now() - lastRestartAt > WORKER_HEALTHY_MS) {
+    this.gaveUpAt = null;
+    // A woken worker that delivers a picture has proved the stack is back: it
+    // gets a full round of spaced restarts again for whatever comes next.
+    probing = false;
+    if (performance.now() - lastRestartAt > WORKER_HEALTHY_MS) {
       workerRestarts = 0;
+      // Healthy for long enough that the next dormancy, if any, is a new
+      // problem: start its cooldown short again, and say so again.
+      dormantEpisodes = 0;
+      dormancyReported = false;
     }
     this.onFrame?.();
   }
@@ -433,8 +601,12 @@ export class FrameCursor {
     // A source that never decoded at all is simply not decodable here: the
     // clip stays blank, the rest of the preview carries on. Restarting the
     // worker would not read the file any better, and after three of those the
-    // whole preview would be marked dead over one bad import.
-    if (!this.produced) return;
+    // whole preview would go dormant over one bad import. Rested rather than
+    // abandoned: a later request rebuilds it once more (see `request`).
+    if (!this.produced) {
+      this.gaveUpAt = performance.now();
+      return;
+    }
     // It WAS decoding and now cannot, twice over on a rebuilt cursor: the
     // decoders in this worker are gone (a media process killed under them takes
     // every one of them), and only a fresh worker builds new ones.
