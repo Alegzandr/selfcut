@@ -1,0 +1,81 @@
+name: Check the Companion
+
+# Apart from check.yml, which gates the deploy of the site: the Companion is
+# optional, so a Windows or macOS runner having a bad day must not hold back the
+# editor everyone uses. Run on pull requests by ci.yml, and before a release by
+# companion.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The optional Local Companion, in companion/. The version of Rust is pinned:
+  # a new one comes with new lints, which should not fail a branch that has
+  # nothing to do with them.
+  companion:
+    name: companion
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      # Its exports and conversions are tested with the ffmpeg people have.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      - run: cargo fmt --manifest-path companion/Cargo.toml --check
+      - run: cargo clippy --manifest-path companion/Cargo.toml --locked --all-targets -- --deny warnings
+      - run: cargo test --manifest-path companion/Cargo.toml --locked
+
+  companion-native:
+    # The tray, the links and the installation are written once per system, and
+    # only that system can say whether they work.
+    name: companion (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+        shell: bash
+      - run: cargo clippy --manifest-path companion/Cargo.toml --locked --all-targets -- --deny warnings
+      # Without the specs that need ffmpeg, which these runners do not have and
+      # which runs the same everywhere. `system` installs the Companion for
+      # real, and removes it.
+      - run: cargo test --manifest-path companion/Cargo.toml --locked --lib --test access --test system -- --include-ignored
+
+  companion-e2e:
+    # The real binary, an MCP client and the editor in its headless browser.
+    name: e2e (companion)
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - uses: ./.github/actions/install
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      - run: npx playwright install --with-deps chromium
+      # Ubuntu keeps user namespaces, which the sandbox of Chromium is made of,
+      # from every program without an AppArmor profile. A browser from a package
+      # comes with one, the one Playwright downloads does not. Lifting that on a
+      # throwaway machine lets the engine run the way it does for people, with
+      # its sandbox, instead of testing something else.
+      - run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm run companion:web
+      - run: cargo build --manifest-path companion/Cargo.toml --locked
+      - run: npm run test:e2e:companion
+        env:
+          # The editor inside the binary, which is the one people get.
+          COMPANION_E2E_EMBEDDED: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-report-companion
+          path: playwright-report
+          retention-days: 7

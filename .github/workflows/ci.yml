@@ -15,3 +15,6 @@ permissions:
 jobs:
   check:
     uses: ./.github/workflows/check.yml
+
+  companion:
+    uses: ./.github/workflows/companion-check.yml
