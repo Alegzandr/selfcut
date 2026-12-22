@@ -71,12 +71,17 @@ impl Client {
                 ApiError::new("unreachable", format!("The Companion does not start: {err}."))
             })?;
         }
+        Self::find_started(config).await
+    }
+
+    /// The one that was just started, once it answers.
+    pub async fn find_started(config: &Config) -> Result<Self> {
         let deadline = tokio::time::Instant::now() + START;
         while tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(100)).await;
             if let Some(client) = Self::find(config).await {
                 return Ok(client);
             }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(ApiError::new(
             "unreachable",

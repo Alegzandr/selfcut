@@ -184,6 +184,32 @@ async fn it_settles_in_without_a_word_and_leaves_without_a_trace() {
 }
 
 #[tokio::test]
+async fn it_can_be_removed_the_moment_it_is_installed() {
+    let machine = Machine::new();
+    assert!(machine.run(&["install"]).status.success());
+    // What `install` says is so by the time it says it.
+    assert!(machine.run(&["status"]).status.success());
+    let pid = machine.instance().unwrap()["pid"].to_string();
+    assert!(machine.run(&["uninstall"]).status.success());
+    assert!(!machine.state().exists());
+    let alive = || Command::new("kill").args(["-0", &pid]).output().unwrap().status.success();
+    eventually("it ends", || !alive()).await;
+}
+
+#[tokio::test]
+async fn quitting_also_ends_one_that_is_just_coming_up() {
+    let machine = Machine::new();
+    let child = machine.command(&[]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut running = Running(child);
+    // From the lock on it is the Companion, though it does not answer yet.
+    while !machine.state().join("pid").exists() {
+        std::hint::spin_loop();
+    }
+    assert!(machine.run(&["quit"]).status.success());
+    eventually("it ends", || running.0.try_wait().unwrap().is_some()).await;
+}
+
+#[tokio::test]
 async fn uninstalling_keeps_the_projects_an_agent_changed() {
     let machine = Machine::new();
     assert!(machine.run(&["install"]).status.success());
