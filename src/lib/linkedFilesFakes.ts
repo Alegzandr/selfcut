@@ -259,8 +259,11 @@ function transaction(stores: Map<string, FakeStore>) {
     onerror?: () => void;
     onabort?: () => void;
     objectStore: (name: string) => unknown;
+    commit: () => void;
   } = {
     error: null,
+    // It does by itself, see `settle`.
+    commit: () => {},
     objectStore: (name: string) => {
       const store = stores.get(name);
       if (!store) throw new Error(`no object store ${name}`);

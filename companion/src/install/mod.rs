@@ -220,8 +220,23 @@ pub async fn uninstall(config: &Config) -> io::Result<Option<PathBuf>> {
     system::unregister(&home);
     system::remove(&home)?;
     remove_leftovers();
-    remove_state(&config.state_dir)
+    once_let_go(|| remove_state(&config.state_dir)).await
 }
+
+/// Windows keeps a file from being removed while someone has it open: the
+/// Companion that is just ending, or whatever looks for viruses.
+async fn once_let_go<T>(attempt: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let deadline = Instant::now() + LET_GO;
+    loop {
+        let result = attempt();
+        if result.is_ok() || !cfg!(windows) || Instant::now() >= deadline {
+            return result;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+const LET_GO: Duration = Duration::from_secs(10);
 
 fn remove_state(state_dir: &Path) -> io::Result<Option<PathBuf>> {
     let gone = |result: io::Result<()>| match result {
@@ -259,7 +274,15 @@ const BACKUPS: &str = "backups";
 
 /// Politely, then wait for it to be gone.
 pub async fn stop_running(config: &Config) -> bool {
-    let Some(client) = Client::find(config).await else { return false };
+    let client = match Client::find(config).await {
+        Some(client) => client,
+        // One that is just coming up holds the lock before it listens.
+        None if instance::is_running(&config.state_dir) => {
+            let Ok(client) = Client::find_started(config).await else { return false };
+            client
+        }
+        None => return false,
+    };
     let _ = client.post("/v1/control/quit", &json!({})).await;
     wait_until_gone(config).await;
     true

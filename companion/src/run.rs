@@ -44,11 +44,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     };
     runtime.block_on(async {
         match command {
-            Command::Install => match install::install(&config).await {
-                Ok(()) => match install::launch(&config) {
-                    Ok(()) => say("SelfCut Companion is installed and running."),
-                    Err(err) => fail(&err),
-                },
+            Command::Install => match install_and_start(&config).await {
+                Ok(()) => say("SelfCut Companion is installed and running."),
                 Err(err) => fail(&err),
             },
             Command::Uninstall => match install::uninstall(&config).await {
@@ -252,6 +249,13 @@ async fn only_one(config: &Config, link: Option<&str>) -> Result<Option<Lock>, S
 
 // ---------------------------------------------------------------------------
 // Errands
+
+async fn install_and_start(config: &Config) -> Result<(), String> {
+    install::install(config).await.map_err(|err| err.to_string())?;
+    install::launch(config).map_err(|err| err.to_string())?;
+    // Whoever reads that it runs may act on it at once.
+    Client::find_started(config).await.map(drop).map_err(|err| err.message)
+}
 
 async fn update_now(config: &Config) -> ExitCode {
     if !install::is_installed() {
