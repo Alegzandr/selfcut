@@ -1,0 +1,191 @@
+---
+import DocsNav from '../components/docs/DocsNav.astro';
+import Shortcuts from '../components/docs/Shortcuts.astro';
+import Editor from '../components/landing/Editor.astro';
+import Footer from '../components/landing/Footer.astro';
+import HeadAssets from '../components/landing/HeadAssets.astro';
+import Header from '../components/landing/Header.astro';
+import Icons from '../components/landing/Icons.astro';
+import { docSummary, loadDoc } from '../docs/content';
+import { DOC_LANGS, docAlternates, docPath, docUrl, type DocLang } from '../docs/langs';
+import { DOC_GROUPS, DOC_PAGES, type DocPageId } from '../docs/pages';
+import { DOC_STRINGS } from '../docs/strings';
+import { ORIGIN, langByCode, urlOf } from '../landing/langs';
+import { stringsFor } from '../landing/strings';
+
+import '../styles/landing.css';
+import '../styles/docs.css';
+
+interface Props {
+  lang: DocLang;
+  /** Without one, the index: every page, by group. */
+  id?: DocPageId;
+}
+
+const { lang: code, id } = Astro.props;
+const lang = langByCode(code);
+const landing = stringsFor(code);
+const strings = DOC_STRINGS[code];
+
+const doc = id && (await loadDoc(code, id));
+const title = doc ? `${doc.title} · SelfCut` : strings.metaTitle;
+const description = doc?.description ?? strings.description;
+const url = docUrl(code, id);
+
+const at = id ? DOC_PAGES.indexOf(id) : -1;
+const previous = at > 0 ? docSummary(code, DOC_PAGES[at - 1]!) : null;
+const next = id && at < DOC_PAGES.length - 1 ? docSummary(code, DOC_PAGES[at + 1]!) : null;
+const group = id && DOC_GROUPS.find((g) => (g.pages as readonly string[]).includes(id));
+
+const breadcrumb = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { name: 'SelfCut', item: urlOf(lang) },
+    { name: strings.title, item: docUrl(code) },
+    ...(doc ? [{ name: doc.title, item: url }] : []),
+  ].map((entry, i) => ({ '@type': 'ListItem', position: i + 1, ...entry })),
+};
+---
+
+<!doctype html>
+{/* No `data-default` here, French included: only the landing's root redirects a
+    visitor to their language. A link to a page has to open that page. */}
+<html lang={lang.code}>
+  <head>
+    <HeadAssets />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={url} />
+    {
+      docAlternates(id).map((alternate) => (
+        <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />
+      ))
+    }
+
+    <meta property="og:type" content={doc ? 'article' : 'website'} />
+    <meta property="og:site_name" content="SelfCut" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={`${ORIGIN}/og-image.jpg`} />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={landing['og.imageAlt']} />
+    <meta property="og:locale" content={lang.ogLocale} />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json" set:html={JSON.stringify(breadcrumb)} />
+
+    <script>
+      import '../landing/lang';
+    </script>
+  </head>
+
+  <body>
+    <a class="skip-link" href="#main">{landing['skip']}</a>
+
+    {/* Only the interface page draws the editor, so only it needs the sprite. */}
+    {id === 'interface' && <Icons />}
+
+    <Header strings={landing} code={code} docs />
+
+    <div class:list={['docs', 'wrap', { index: !doc }]}>
+      {
+        doc && (
+          <>
+            <details class="docs-menu">
+              <summary>{strings.navLabel}</summary>
+              <DocsNav lang={code} current={id} />
+            </details>
+            <div class="docs-side">
+              <DocsNav lang={code} current={id} />
+            </div>
+          </>
+        )
+      }
+
+      <main id="main">
+        {
+          doc && group ? (
+            <>
+              <nav class="crumbs" aria-label={strings.breadcrumbLabel}>
+                <a href={`/${docPath(code)}`}>{strings.title}</a>
+                <span>{strings.groups[group.id]}</span>
+              </nav>
+              <h1>{doc.title}</h1>
+              <p class="lede">{doc.description}</p>
+              {id === 'interface' && (
+                <div class="docs-stage">
+                  <Editor code={code} eager />
+                </div>
+              )}
+              <article class="prose">
+                <Fragment set:html={doc.html} />
+                {id === 'shortcuts' && <Shortcuts lang={code} />}
+              </article>
+              <nav class="pager" aria-label={strings.pagerLabel}>
+                {previous && (
+                  <a rel="prev" href={`/${docPath(code, previous.id)}`}>
+                    <span>{strings.previous}</span>
+                    {previous.nav}
+                  </a>
+                )}
+                {next && (
+                  <a rel="next" href={`/${docPath(code, next.id)}`}>
+                    <span>{strings.next}</span>
+                    {next.nav}
+                  </a>
+                )}
+              </nav>
+            </>
+          ) : (
+            <>
+              <h1>{strings.title}</h1>
+              <p class="lede">{strings.description}</p>
+              {DOC_GROUPS.map((entry) => (
+                <div class="index-group">
+                  <h2>{strings.groups[entry.id]}</h2>
+                  <ul>
+                    {entry.pages.map((page) => {
+                      const summary = docSummary(code, page);
+                      return (
+                        <li>
+                          <a href={`/${docPath(code, page)}`}>{summary.title}</a>
+                          <p>{summary.description}</p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </>
+          )
+        }
+      </main>
+
+      {
+        doc && doc.headings.length > 1 && (
+          <nav class="toc" aria-labelledby="toc-title">
+            <p id="toc-title">{strings.tocLabel}</p>
+            <ul>
+              {doc.headings.map((heading) => (
+                <li>
+                  <a href={`#${heading.slug}`}>{heading.text}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )
+      }
+    </div>
+
+    <Footer
+      strings={landing}
+      current={lang.code}
+      langLinks={Object.fromEntries(DOC_LANGS.map((other) => [other, `/${docPath(other, id)}`]))}
+    />
+  </body>
+</html>

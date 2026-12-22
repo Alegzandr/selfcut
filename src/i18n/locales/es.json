@@ -558,6 +558,7 @@
   "menu.playback.loop": "Repetir región",
   "menu.playback.regionIn": "Punto de entrada de región",
   "menu.playback.regionOut": "Punto de salida de región",
+  "menu.help.docs": "Documentación",
   "menu.help.shortcuts": "Atajos de teclado",
   "menu.help.about": "Acerca de SelfCut",
   "preferences.title": "Preferencias",

@@ -15,6 +15,7 @@
   "nav.label": "Seções",
   "nav.formats": "Formatos",
   "nav.privacy": "Privacidade",
+  "nav.docs": "Documentação",
 
   "hero.title": "Editado aqui.<br /><em>Visto em todo lugar.</em>",
   "hero.lead": "Um editor de vídeo completo que roda no seu computador ou celular: linha do tempo, legendas, correção de cor, máscaras com rastreamento, exportação até 4K. Seu material nunca é enviado.",
@@ -106,6 +107,7 @@
   "footer.tagline": "SelfCut · Edição de vídeo grátis, direto no navegador",
   "footer.navLabel": "Links do rodapé",
   "footer.editor": "Editor",
+  "footer.docs": "Documentação",
   "footer.features": "Recursos",
   "footer.faq": "Perguntas frequentes",
   "footer.langLabel": "Idioma",

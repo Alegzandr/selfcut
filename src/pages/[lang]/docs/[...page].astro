@@ -1,0 +1,17 @@
+---
+// The documentation in the languages that carry a prefix: /en/docs/.
+import Docs from '../../../layouts/Docs.astro';
+import { docRoutes } from '../../../docs/content';
+import { DOC_LANGS } from '../../../docs/langs';
+import { DEFAULT_LANG } from '../../../landing/langs';
+
+export function getStaticPaths() {
+  return DOC_LANGS.filter((lang) => lang !== DEFAULT_LANG.code).flatMap((lang) =>
+    docRoutes().map(({ page, id }) => ({ params: { lang, page }, props: { lang, id } })),
+  );
+}
+
+const { lang, id } = Astro.props;
+---
+
+<Docs lang={lang} id={id} />

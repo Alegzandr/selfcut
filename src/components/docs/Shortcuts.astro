@@ -1,0 +1,70 @@
+---
+// The shortcut tables, drawn from the list the editor's own `?` panel uses and
+// labelled by its dictionary: a shortcut added there is documented here.
+import { shortcutGroupSlug } from '../../docs/content';
+import type { DocLang } from '../../docs/langs';
+import { appStringsFor } from '../../landing/appStrings';
+import { SHORTCUT_GROUPS, SKIP_SECONDS, keyAtoms } from '../../ui/shortcutGroups';
+
+interface Props {
+  lang: DocLang;
+}
+
+const app: Record<string, string> = appStringsFor(Astro.props.lang);
+const describe = (key: string): string =>
+  (app[key] ?? key)
+    .replace('{{back}}', String(SKIP_SECONDS.back))
+    .replace('{{fwd}}', String(SKIP_SECONDS.fwd));
+---
+
+{
+  SHORTCUT_GROUPS.map((group) => (
+    <>
+      <h2 id={shortcutGroupSlug(group.title)}>{app[group.title]}</h2>
+      <dl>
+        {group.rows.map(([keys, description]) => (
+          <div>
+            <dt>
+              {keyAtoms(keys).map(({ kind, label, token }) => {
+                const text = token ? app[`shortcuts.key.${token}`] : label;
+                return kind === 'cap' ? <kbd>{text}</kbd> : <span>{text}</span>;
+              })}
+            </dt>
+            <dd>{describe(description)}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  ))
+}
+
+<style>
+  dl {
+    margin-top: 1.25rem;
+    border-top: 1px solid var(--hair);
+  }
+  dl div {
+    display: grid;
+    grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
+    gap: 0.3rem 1.5rem;
+    align-items: baseline;
+    padding-block: 0.6rem;
+    border-bottom: 1px solid var(--hair);
+  }
+  dt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+    color: var(--muted);
+    font-size: 0.9375rem;
+  }
+  dd {
+    color: var(--muted);
+  }
+  @media (max-width: 40rem) {
+    dl div {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

@@ -558,6 +558,7 @@
   "menu.playback.loop": "範囲をループ",
   "menu.playback.regionIn": "範囲のイン点を設定",
   "menu.playback.regionOut": "範囲のアウト点を設定",
+  "menu.help.docs": "ドキュメント",
   "menu.help.shortcuts": "キーボードショートカット",
   "menu.help.about": "SelfCutについて",
   "preferences.title": "環境設定",

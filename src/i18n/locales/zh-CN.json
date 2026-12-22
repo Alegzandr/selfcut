@@ -558,6 +558,7 @@
   "menu.playback.loop": "循环区间",
   "menu.playback.regionIn": "设置区间入点",
   "menu.playback.regionOut": "设置区间出点",
+  "menu.help.docs": "文档",
   "menu.help.shortcuts": "键盘快捷键",
   "menu.help.about": "关于 SelfCut",
   "preferences.title": "偏好设置",

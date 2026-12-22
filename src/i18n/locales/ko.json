@@ -558,6 +558,7 @@
   "menu.playback.loop": "구간 반복",
   "menu.playback.regionIn": "구간 인점 설정",
   "menu.playback.regionOut": "구간 아웃점 설정",
+  "menu.help.docs": "문서",
   "menu.help.shortcuts": "키보드 단축키",
   "menu.help.about": "SelfCut 정보",
   "preferences.title": "환경설정",

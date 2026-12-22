@@ -5,10 +5,12 @@ import { fileURLToPath } from 'node:url';
 
 import type { AstroIntegration } from 'astro';
 
+import { DOC_LANGS, docAlternates, docUrl } from '../src/docs/langs';
+import { DOC_PAGES } from '../src/docs/pages';
 import { ALTERNATES, LANGS, urlOf } from '../src/landing/langs';
 
 /**
- * The sitemap lists only the landing pages. /app/ is an empty shell with no
+ * The sitemap lists the landing and the documentation. /app/ is an empty shell with no
  * crawlable content, so it would add a URL without adding anything to index.
  * <changefreq> and <priority> are omitted on purpose: Google ignores both.
  *
@@ -18,12 +20,33 @@ import { ALTERNATES, LANGS, urlOf } from '../src/landing/langs';
  * wrong.
  */
 
-/** The files that decide what a page looks like, whatever its language. */
+/** The files that decide what a landing page looks like, whatever its language. */
 const SHELL_PATHS = [
   'src/layouts/Landing.astro',
   'src/components/landing',
   'src/styles/landing.css',
 ];
+
+/** The same for the documentation: what every page is built from. */
+const DOCS_SHELL_PATHS = ['src/layouts/Docs.astro', 'src/components/docs', 'src/styles/docs.css'];
+
+/** One <url>, with the language set it belongs to. */
+function urlEntry(
+  loc: string,
+  lastmod: string,
+  alternates: readonly { hreflang: string; href: string }[],
+): string {
+  return [
+    '  <url>',
+    `    <loc>${loc}</loc>`,
+    `    <lastmod>${lastmod}</lastmod>`,
+    ...alternates.map(
+      ({ hreflang, href }) =>
+        `    <xhtml:link rel="alternate" hreflang="${hreflang}" href="${href}" />`,
+    ),
+    '  </url>',
+  ].join('\n');
+}
 
 /**
  * Last commit date (YYYY-MM-DD) of the newest of `files`, for <lastmod>.
@@ -60,22 +83,27 @@ export function sitemap(): AstroIntegration {
         const root = process.cwd();
         const shellDate = lastCommitDate(root, SHELL_PATHS);
 
-        const alternates = ALTERNATES.map(
-          (alternate) =>
-            `    <xhtml:link rel="alternate" hreflang="${alternate.hreflang}" href="${alternate.href}" />`,
-        ).join('\n');
-
-        const entries = LANGS.map((lang) => {
-          // A page changes when either its shell or its own strings change.
+        // A page changes when either its shell or its own text changes.
+        const landing = LANGS.map((lang) => {
           const localeDate = lastCommitDate(root, [`src/landing/locales/${lang.code}.json`]);
-          return [
-            '  <url>',
-            `    <loc>${urlOf(lang)}</loc>`,
-            `    <lastmod>${localeDate > shellDate ? localeDate : shellDate}</lastmod>`,
-            alternates,
-            '  </url>',
-          ].join('\n');
+          return urlEntry(urlOf(lang), localeDate > shellDate ? localeDate : shellDate, ALTERNATES);
         });
+
+        const docsShellDate = lastCommitDate(root, DOCS_SHELL_PATHS);
+        const docs = DOC_LANGS.flatMap((lang) =>
+          // The index first: it lists every page, so any of them can change it.
+          [undefined, ...DOC_PAGES].map((page) => {
+            const textDate = lastCommitDate(root, [
+              page ? `src/docs/content/${lang}/${page}.md` : `src/docs/content/${lang}`,
+            ]);
+            return urlEntry(
+              docUrl(lang, page),
+              textDate > docsShellDate ? textDate : docsShellDate,
+              docAlternates(page),
+            );
+          }),
+        );
+        const entries = [...landing, ...docs];
 
         const xml = [
           '<?xml version="1.0" encoding="UTF-8"?>',

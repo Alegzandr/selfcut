@@ -15,6 +15,7 @@
   "nav.label": "セクション",
   "nav.formats": "フォーマット",
   "nav.privacy": "プライバシー",
+  "nav.docs": "ドキュメント",
 
   "hero.title": "ここで編集。<br /><em>どこにでも届く。</em>",
   "hero.lead": "自分のパソコンやスマホで動く本格的な動画エディター。タイムライン、字幕、カラーグレーディング、トラッキングマスク、最大4Kの書き出しまで。素材がアップロードされることはありません。",
@@ -106,6 +107,7 @@
   "footer.tagline": "SelfCut · ブラウザーでそのまま、無料の動画編集",
   "footer.navLabel": "フッターのリンク",
   "footer.editor": "エディター",
+  "footer.docs": "ドキュメント",
   "footer.features": "機能",
   "footer.faq": "よくある質問",
   "footer.langLabel": "言語",

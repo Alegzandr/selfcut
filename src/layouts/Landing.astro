@@ -6,6 +6,7 @@ import Depth from '../components/landing/Depth.astro';
 import Faq from '../components/landing/Faq.astro';
 import Footer from '../components/landing/Footer.astro';
 import Formats from '../components/landing/Formats.astro';
+import HeadAssets from '../components/landing/HeadAssets.astro';
 import Header from '../components/landing/Header.astro';
 import Hero from '../components/landing/Hero.astro';
 import Icons from '../components/landing/Icons.astro';
@@ -32,28 +33,7 @@ const isDefault = lang === DEFAULT_LANG;
 <!doctype html>
 <html lang={lang.code} data-default={isDefault ? '' : undefined}>
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b0b0d" />
-    <link rel="icon" href="/favicon.ico" sizes="32x32" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link
-      rel="preload"
-      href="/fonts/madefor-display-latin.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="/fonts/madefor-text-latin.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
+    <HeadAssets />
 
     <title>{strings['meta.title']}</title>
     <meta name="description" content={strings['meta.description']} />
@@ -106,7 +86,7 @@ const isDefault = lang === DEFAULT_LANG;
     {/* The sprite the editor replica draws itself with, once per page. */}
     <Icons />
 
-    <Header strings={strings} home={`/${lang.path}`} />
+    <Header strings={strings} code={code} />
 
     <main id="main">
       <Hero strings={strings} code={code} />
