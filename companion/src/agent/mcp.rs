@@ -557,7 +557,10 @@ mod tests {
         assert_eq!(answer["result"]["content"][0]["text"], "did t");
         assert_eq!(answer["result"]["structuredContent"]["ok"], true);
         let seen = talk.backend.seen.lock().unwrap();
-        assert_eq!((seen[0].client.name.as_str(), &seen[0].arguments["a"]), ("Alexandre", &json!(1)));
+        assert_eq!(
+            (seen[0].client.name.as_str(), &seen[0].arguments["a"]),
+            ("Alexandre", &json!(1))
+        );
     }
 
     #[tokio::test]
