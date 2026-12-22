@@ -52,6 +52,14 @@ agent starts it when it is wanted.
 start and every 12 hours, downloaded, verified, swapped in, and picked up when
 the app is idle (no tab, no engine, no job, no agent) or at the next start.
 
+**Releases** are made by `.github/workflows/companion.yml`: a version in
+`companion/Cargo.toml` that has no release yet is built for the five targets and
+published as `companion-v<version>` once merged to `main`. With the optional
+repository secret `COMPANION_SIGNING_KEY` (Ed25519, PEM) builds embed its public
+half and refuse any update it did not sign, so that key can never be lost. The
+checks in `companion-check.yml` gate a release and run on pull requests. They do
+not gate the deploy of the site, which must not wait for an optional app.
+
 ## Ports and discovery
 
 Loopback only: `127.0.0.1`, first free of **47811, 47812, 47813**. The three
@@ -73,7 +81,7 @@ Pairing needs no typing. The page generates 32 random bytes, opens the `pair`
 link (the browser asks the user whether to open the Companion), then posts the
 same code to `/v1/pair`. The code travelled through the operating system, and
 the request carries an `Origin` the browser vouches for: together they say which
-page the user meant.
+page the user meant. The post may come first: it waits up to 20 s for the link.
 
 ## Security model
 
@@ -90,7 +98,8 @@ against malware already running as the user.
   - **page token**: 32 random bytes from pairing, bound to the origin that
     paired, stored hashed (SHA-256), revocable from the tray and the editor;
   - **engine ticket**: single use, 30 s, given to the page the Companion opened
-    itself, exchanged for an in-memory page token;
+    itself, exchanged for an in-memory page token. It reaches the page through a
+    private file of its profile, not a command line others could read;
   - **agent secret**: regenerated at each start, in the state file (mode 0600 /
     per-user profile). Requests carrying any `Origin` are refused on agent and
     control routes, so no page can use it even if it leaked.
@@ -124,7 +133,7 @@ JSON unless said otherwise. Errors: status >= 400 and
 | `GET /v1/ws` | WS subprotocols `selfcut.v1`, `ticket.<ticket>` | session |
 | `GET /v1/media/:id` | P | file bytes, `Range` supported |
 | `POST /v1/media/:id/convert` | P | `{id}`: a convert job on a file on disk |
-| `PUT /v1/outputs/:id` | P | raw body: the finished file of a render |
+| `PUT /v1/outputs/:id` | P | raw body: the finished file of a render; `{path, name, size}` |
 | `POST /v1/encode` `EncodeRequest` | P | `{id, name}` |
 | `PUT /v1/encode/:id/audio` | P | WAV body, before the first frame |
 | `POST /v1/encode/:id/frames?index=n` | P | body: 1..k whole RGBA frames |
@@ -175,6 +184,8 @@ interface EncodeRequest {
 }
 ```
 
+`fps` is 1 to 480. Width and height are even, except for ProRes 4444.
+
 Frames are 8-bit RGBA, tightly packed, straight from the compositor. The
 response to each `frames` post is the backpressure. ffmpeg converts to BT.709
 limited range and tags the file so.
@@ -215,7 +226,12 @@ interface CommandResult {
 }
 ```
 
-`ping`/`pong` are WebSocket level, every 20 s.
+`ping`/`pong` are WebSocket level, every 20 s. The Companion closes with 4400
+(no valid `hello`), 4401 (credential revoked), 4403 (wrong role) or 4426
+(another protocol version).
+
+A request whose connection dropped after it was sent may have been carried out:
+an edit is never retried, and the agent is told that its outcome is unknown.
 
 Methods the page answers:
 
@@ -317,6 +333,10 @@ src/companion/        everything in the web app that knows the Companion exists
   commands/           engine tools
   engineHost.ts       the headless page
   nativeExport.ts     compositor frames → ffmpeg
+  convert.ts          sources the browser cannot read
+src/ui/companion/     the panel, native formats, messages about agents' edits
+e2e/companion-*.spec  the real binary with an MCP client
+                      (playwright.companion.config.ts)
 ```
 
 `src/companion/` is loaded with dynamic imports: a visitor who never connects
