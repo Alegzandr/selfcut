@@ -11,7 +11,7 @@ import { decodeCachedAudio } from '../media/transcodeAudio';
 import { isMissingSource } from './missingSource';
 import { sweepExportScratch } from './opfs';
 import { nextSaveDelay } from './saveSchedule';
-import { ASSETS_STORE, FILES_STORE, PROJECT_STORE, db, requestDone, txDone } from './idb';
+import { ASSETS_STORE, FILES_STORE, PROJECT_STORE, db, requestDone, txCommit, txDone } from './idb';
 import { loadTranscodedAudio, pruneTranscodedAudio } from './audioCache';
 import { pruneSubtitleCues } from './subtitleCache';
 import { mediaKeyOf, mediaKeyOfParts } from './mediaKey';
@@ -795,7 +795,7 @@ async function writeProject(project: Project): Promise<void> {
     // Keyed by the project's own id (out-of-line), and stamped now so the browser
     // can order by "most recently edited". The editor never touches `updatedAt`.
     tx.objectStore(PROJECT_STORE).put({ ...project, updatedAt: Date.now() }, project.id);
-    await txDone(tx);
+    await txCommit(tx);
     persistedProjects.add(project.id);
     reportSaveSuccess();
   } catch (err) {
@@ -880,7 +880,7 @@ async function writeAssets(
         deleteAsset(tx, id);
       }
     }
-    await txDone(tx);
+    await txCommit(tx);
     commitWritten(written);
     if (ownerMissing) persistedProjects.add(projectId);
     reportSaveSuccess();
@@ -1284,6 +1284,7 @@ export async function initPersistence(): Promise<void> {
   // The library as the subscription below would have first seen it, had it
   // been installed at hydrate time.
   let hydratedAssets = useStore.getState().assets;
+  let hydratedProject = useStore.getState().project;
   try {
     // Before the restore: whether a folder-backed asset can be opened, or has
     // to wait for the banner, is decided by what this answers.
@@ -1302,6 +1303,7 @@ export async function initPersistence(): Promise<void> {
       if (saved && (saved.project.tracks.length > 0 || saved.assets.length > 0)) {
         s.hydrate(saved.project, saved.assets); // also sets currentProjectId
         hydratedAssets = useStore.getState().assets;
+        hydratedProject = useStore.getState().project;
         // Recompute anything saved before it finished (peaks, thumbnail strip).
         // Skip disconnected assets: their file cannot be read, so decoding would
         // only throw - they wait for the user to reconnect the source.
@@ -1315,9 +1317,31 @@ export async function initPersistence(): Promise<void> {
     console.warn('[persistence] restore failed:', err);
   }
 
+  // The timeline is watched from here on. The sweeps below take a while, the
+  // editor is in use meanwhile, and none of them touches a project's record.
+  if (useStore.getState().project !== hydratedProject) {
+    scheduleProjectSave(useStore.getState().project);
+  }
+  useStore.subscribe((s, prev) => {
+    // A switch adopts what was loaded from disk: see the library's own below.
+    if (s.currentProjectId !== prev.currentProjectId) return;
+    if (s.project !== prev.project) scheduleProjectSave(s.project);
+  });
+  // Flush the pending debounced save when the page goes away.
+  window.addEventListener('pagehide', flushProjectSave);
+  // And as soon as the tab is merely hidden, which is the last moment the
+  // browser reliably gives us: `pagehide` does not fire when the renderer is
+  // killed under memory pressure or the process crashes, and by then the
+  // transaction has no chance to commit either. Backgrounding is also when a
+  // user alt-tabs away from a long export, so it is a natural save point.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushProjectSave();
+  });
+
   // Sweep assets whose project is gone, then the media caches. The valid set is
   // every project on disk plus the open one (a brand-new project may not be
-  // persisted yet). Both run before the subscription, so no store write races.
+  // persisted yet). Both run before the library's subscription, so no store
+  // write races.
   const validIds = new Set((await listProjectMetas()).map((m) => m.id));
   for (const id of validIds) persistedProjects.add(id);
   validIds.add(useStore.getState().currentProjectId);
@@ -1360,18 +1384,6 @@ export async function initPersistence(): Promise<void> {
       }
       return;
     }
-    if (s.project !== prev.project) scheduleProjectSave(s.project);
     if (s.assets !== prev.assets) void syncAssets(s.assets, prev.assets, s.project);
-  });
-
-  // Flush the pending debounced save when the page goes away.
-  window.addEventListener('pagehide', flushProjectSave);
-  // And as soon as the tab is merely hidden, which is the last moment the
-  // browser reliably gives us: `pagehide` does not fire when the renderer is
-  // killed under memory pressure or the process crashes, and by then the
-  // transaction has no chance to commit either. Backgrounding is also when a
-  // user alt-tabs away from a long export, so it is a natural save point.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushProjectSave();
   });
 }

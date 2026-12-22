@@ -177,6 +177,18 @@ export function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 /**
+ * `txDone` for a transaction that has everything it will ever be asked, which
+ * then commits without waiting to be found idle. That is what a save made while
+ * the page goes away depends on: left to itself, the transaction asks the page
+ * once more before it commits, and the page is gone by then.
+ */
+export function txCommit(tx: IDBTransaction): Promise<void> {
+  const done = txDone(tx);
+  tx.commit();
+  return done;
+}
+
+/**
  * True when the failure is the disk saying no, rather than the database saying
  * the write was wrong.
  *
