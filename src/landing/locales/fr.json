@@ -77,7 +77,7 @@
   "agents.p2.body": "Vos fichiers vidéo restent sur votre machine. La structure du projet et les images d'aperçu qu'un agent demande, elles, partent chez cet agent, selon ses propres conditions.",
   "agents.p3.title": "Tirez plus de votre ordinateur",
   "agents.p3.body": "Avec ffmpeg, un outil gratuit à ajouter, la même application écrit du ProRes et du DNxHR, utilise votre puce graphique et ouvre des fichiers que le navigateur ne sait pas lire.",
-  "agents.cta": "Installer le Companion",
+  "agents.cta": "L'installer depuis l'éditeur",
   "agents.note": "Facultatif · Gratuit · Windows, macOS, Linux",
 
   "proof.title": "Vos rushes <em>restent sur votre machine.</em>",

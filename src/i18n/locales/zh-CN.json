@@ -1072,7 +1072,7 @@
   "companion.forget": "忘记此配对",
   "companion.install.title": "安装 Companion",
   "companion.install.platform": "这台电脑的系统",
-  "companion.install.windows": "下载应用并打开一次，它会自动就位，仅限你的账户。",
+  "companion.install.windows": "下载应用并打开一次，它会自动就位，仅限你的账户。如果 Windows 提示无法识别该应用，请选择“更多信息”，再选择“仍要运行”。",
   "companion.install.shell": "将此命令粘贴到终端。仅为你的账户安装，无需管理员权限。",
   "companion.install.command": "安装命令",
   "companion.install.after": "然后点击“连接”。",

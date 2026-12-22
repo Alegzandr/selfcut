@@ -80,6 +80,17 @@ test('an editor that never paired leaves the loopback alone', async ({ page }) =
   expect(await page.evaluate(() => localStorage.getItem('selfcut.companion'))).toBeNull();
 });
 
+test('the landing leads to the installation, inside the editor', async ({ page }) => {
+  await page.goto('/en/');
+  await page.getByRole('link', { name: 'Set it up in the editor' }).click();
+  await expect(panel(page).getByRole('radio', { name: 'Windows' })).toBeVisible();
+  await expect(panel(page).getByText('Then press Connect.')).toBeVisible();
+  // An address that opens the editor, not that panel, once it was followed.
+  expect(new URL(page.url()).hash).toBe('');
+  expect(loopback).toEqual([]);
+  expect(links).toEqual([]);
+});
+
 test('pairs from one click, and comes back on its own', async ({ page }) => {
   await openEditor(page);
   const url = page.url();

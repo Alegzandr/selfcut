@@ -13,6 +13,8 @@ Le Companion local est une petite application gratuite pour Windows, macOS et Li
 
 ## L'installer
 
+Le plus simple est de passer par [l'éditeur](/app/), sur votre ordinateur : choisissez `ui:menu.edit/menu.edit.companion`, et il vous propose l'installation qui convient à votre système. Vous pouvez aussi l'installer d'ici.
+
 **Sous Windows**
 
 1. [Téléchargez le Companion](https://github.com/Alegzandr/selfcut/releases/latest/download/selfcut-companion-windows-x64.exe).

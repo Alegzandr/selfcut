@@ -93,8 +93,12 @@ const POINTS = [
   </ul>
 
   <div class="more">
-    <a class="btn btn-ghost" href={`/${docPath(docLang, 'companion')}`} hreflang={docLang === code ? undefined : docLang}>{strings['agents.cta']}</a>
-    <p class="note">{strings['agents.note']}</p>
+    {/* The installation is the editor's business: this opens it on that panel. */}
+    <a class="btn btn-ghost setup" href="/app/#companion">{strings['agents.cta']}</a>
+    <p class="note">
+      <a href={`/${docPath(docLang, 'companion')}`} hreflang={docLang === code ? undefined : docLang}>{strings['faq.a8.link']}</a>
+      <span>{strings['agents.note']}</span>
+    </p>
   </div>
 </section>
 
@@ -287,6 +291,21 @@ const POINTS = [
     align-items: center;
     gap: 0.75rem 1.25rem;
     margin-top: clamp(2rem, 4vw, 3rem);
+  }
+  .more .note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+  }
+  .more .note a {
+    color: var(--text);
+    text-underline-offset: 0.25em;
+  }
+  /* The Companion is for computers: a phone gets the explanation, no button. */
+  @media (pointer: coarse) {
+    .setup {
+      display: none;
+    }
   }
   /* An app for a computer: a phone keeps the explanation, not the button. */
   @media (pointer: coarse) {

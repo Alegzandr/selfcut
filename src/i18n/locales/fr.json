@@ -1072,7 +1072,7 @@
   "companion.forget": "Oublier cet appairage",
   "companion.install.title": "Installer le Companion",
   "companion.install.platform": "Système de cet ordinateur",
-  "companion.install.windows": "Téléchargez l'application et ouvrez-la une fois. Elle se met en place toute seule, pour votre compte uniquement.",
+  "companion.install.windows": "Téléchargez l'application et ouvrez-la une fois. Elle se met en place toute seule, pour votre compte uniquement. Si Windows signale une application qu'il ne connaît pas, choisissez Informations complémentaires, puis Exécuter quand même.",
   "companion.install.shell": "Collez ceci dans un terminal. L'installation ne concerne que votre compte, sans droits d'administrateur.",
   "companion.install.command": "Commande d'installation",
   "companion.install.after": "Appuyez ensuite sur Se connecter.",

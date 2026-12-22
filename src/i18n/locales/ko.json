@@ -1072,7 +1072,7 @@
   "companion.forget": "이 페어링 지우기",
   "companion.install.title": "Companion 설치",
   "companion.install.platform": "이 컴퓨터의 운영 체제",
-  "companion.install.windows": "앱을 다운로드해 한 번 여세요. 내 계정에만 자동으로 설치됩니다.",
+  "companion.install.windows": "앱을 다운로드해 한 번 여세요. 내 계정에만 자동으로 설치됩니다. Windows가 알 수 없는 앱이라고 경고하면 추가 정보를 누른 다음 실행을 선택하세요.",
   "companion.install.shell": "터미널에 붙여 넣으세요. 내 계정에만 설치되며 관리자 권한이 필요 없습니다.",
   "companion.install.command": "설치 명령",
   "companion.install.after": "그런 다음 연결을 누르세요.",

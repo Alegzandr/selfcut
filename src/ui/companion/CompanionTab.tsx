@@ -130,13 +130,16 @@ function Connection() {
   );
 }
 
-/** How to get the app. Folded until it is known to be missing. */
+/**
+ * How to get the app. In view for someone who never connected one, which is why
+ * they are here. Folded for a browser that did, until it is known to be missing.
+ */
 function Setup() {
   const { t } = useTranslation();
   const missing = useCompanion((s) => s.failure === 'notFound');
   const usable = useCompanion((s) => s.failure !== 'browser');
   const [platform, setPlatform] = useState<Platform>(() => guessPlatform(navigator.userAgent));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => !useCompanion.getState().paired);
   if (!usable) return null;
 
   return (

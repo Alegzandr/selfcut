@@ -37,6 +37,7 @@ import { MediaLibrary } from "./ui/MediaLibrary";
 import { MobileBottomBar } from "./ui/MobileBottomBar";
 import { ShortcutsHelp } from "./ui/ShortcutsHelp";
 import { Preferences } from "./ui/Preferences";
+import { followPreferencesLink } from "./ui/preferencesTab";
 import { About } from "./ui/About";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { ProjectLibrary } from "./ui/ProjectLibrary";
@@ -137,6 +138,8 @@ export default function App() {
   useEffect(() => {
     if (!coarse) startCompanion();
   }, [coarse]);
+
+  useEffect(followPreferencesLink, []);
 
   // The editor ships its own right-click menu, so the native one is suppressed
   // everywhere except text fields, where copy/paste/spellcheck stays useful.

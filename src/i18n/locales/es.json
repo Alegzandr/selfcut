@@ -1072,7 +1072,7 @@
   "companion.forget": "Olvidar este emparejamiento",
   "companion.install.title": "Instalar el Companion",
   "companion.install.platform": "Sistema de este ordenador",
-  "companion.install.windows": "Descarga la aplicación y ábrela una vez. Se instala sola, únicamente para tu cuenta.",
+  "companion.install.windows": "Descarga la aplicación y ábrela una vez. Se instala sola, únicamente para tu cuenta. Si Windows avisa de una aplicación que no conoce, elige Más información y después Ejecutar de todas formas.",
   "companion.install.shell": "Pega esto en un terminal. Se instala solo para tu cuenta, sin permisos de administrador.",
   "companion.install.command": "Comando de instalación",
   "companion.install.after": "Después pulsa Conectar.",

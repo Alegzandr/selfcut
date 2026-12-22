@@ -1072,7 +1072,7 @@
   "companion.forget": "Esquecer este pareamento",
   "companion.install.title": "Instalar o Companion",
   "companion.install.platform": "Sistema deste computador",
-  "companion.install.windows": "Baixe o aplicativo e abra uma vez. Ele se instala sozinho, só para a sua conta.",
+  "companion.install.windows": "Baixe o aplicativo e abra uma vez. Ele se instala sozinho, só para a sua conta. Se o Windows avisar sobre um aplicativo que não conhece, escolha Mais informações e depois Executar assim mesmo.",
   "companion.install.shell": "Cole isto em um terminal. A instalação vale só para a sua conta, sem direitos de administrador.",
   "companion.install.command": "Comando de instalação",
   "companion.install.after": "Depois clique em Conectar.",

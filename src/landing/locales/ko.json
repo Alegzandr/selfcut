@@ -77,7 +77,7 @@
   "agents.p2.body": "영상 파일은 내 컴퓨터에 남습니다. 다만 에이전트가 요청한 프로젝트 구조와 미리보기 이미지는 그 에이전트로 전달되며, 해당 서비스의 약관에 따라 처리됩니다.",
   "agents.p3.title": "내 컴퓨터를 더 넓게",
   "agents.p3.body": "무료 도구인 ffmpeg를 더하면 같은 앱으로 ProRes와 DNxHR을 내보내고, 그래픽 칩을 쓰고, 브라우저가 읽지 못하는 파일도 엽니다.",
-  "agents.cta": "Companion 설정하기",
+  "agents.cta": "편집기에서 설정하기",
   "agents.note": "선택 사항 · 무료 · Windows, macOS, Linux",
 
   "proof.title": "소스는 <em>내 컴퓨터에 그대로 남습니다.</em>",

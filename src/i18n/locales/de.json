@@ -1072,7 +1072,7 @@
   "companion.forget": "Kopplung vergessen",
   "companion.install.title": "Companion installieren",
   "companion.install.platform": "System dieses Computers",
-  "companion.install.windows": "Lade die App herunter und öffne sie einmal. Sie richtet sich selbst ein, nur für dein Konto.",
+  "companion.install.windows": "Lade die App herunter und öffne sie einmal. Sie richtet sich selbst ein, nur für dein Konto. Wenn Windows vor einer unbekannten App warnt, wähle Weitere Informationen und dann Trotzdem ausführen.",
   "companion.install.shell": "Füge dies in ein Terminal ein. Die Installation gilt nur für dein Konto und braucht keine Administratorrechte.",
   "companion.install.command": "Installationsbefehl",
   "companion.install.after": "Klicke danach auf Verbinden.",

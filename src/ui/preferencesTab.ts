@@ -21,3 +21,15 @@ export function openPreferences(tab: PreferencesTab): void {
   setPreferencesTab(tab);
   useStore.getState().setPreferencesOpen(true);
 }
+
+/**
+ * `/app/#companion` opens the editor on its Companion section: the landing sends
+ * people there to install it. Read once, then taken off the address, so that a
+ * reload or a bookmark does not open it again. Nothing on a phone, which the
+ * Companion does not exist for.
+ */
+export function followPreferencesLink(): void {
+  if (location.hash !== '#companion') return;
+  history.replaceState(history.state, '', location.pathname + location.search);
+  if (!window.matchMedia('(pointer: coarse)').matches) openPreferences('companion');
+}

@@ -1072,7 +1072,7 @@
   "companion.forget": "ペアリングを解除",
   "companion.install.title": "Companion をインストール",
   "companion.install.platform": "このコンピューターの OS",
-  "companion.install.windows": "アプリをダウンロードして一度開いてください。自分のアカウントにだけ、自動で入ります。",
+  "companion.install.windows": "アプリをダウンロードして一度開いてください。自分のアカウントにだけ、自動で入ります。見慣れないアプリだと Windows が警告したら、「詳細情報」から「実行」を選んでください。",
   "companion.install.shell": "ターミナルに貼り付けてください。自分のアカウントにだけインストールされ、管理者権限は不要です。",
   "companion.install.command": "インストールコマンド",
   "companion.install.after": "そのあと「接続」を押してください。",

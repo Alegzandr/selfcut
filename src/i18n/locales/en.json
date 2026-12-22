@@ -1072,7 +1072,7 @@
   "companion.forget": "Forget this pairing",
   "companion.install.title": "Install the Companion",
   "companion.install.platform": "This computer runs",
-  "companion.install.windows": "Download the app and open it once. It puts itself in place, for your account only.",
+  "companion.install.windows": "Download the app and open it once. It puts itself in place, for your account only. If Windows warns about an app it does not know, choose More info, then Run anyway.",
   "companion.install.shell": "Paste this into a terminal. It installs for your account only, without administrator rights.",
   "companion.install.command": "Install command",
   "companion.install.after": "Then press Connect.",
