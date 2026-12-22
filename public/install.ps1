@@ -44,7 +44,15 @@
       Select-Object -First 1
     if (-not $line) { throw "The release has no checksum for $asset." }
     $expected = ($line -split '\s+', 2)[0]
-    if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $expected) {
+    # Not `Get-FileHash`: Windows PowerShell started from PowerShell 7 lacks it.
+    $file = [IO.File]::OpenRead($exe)
+    try {
+      $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash($file)
+    }
+    finally {
+      $file.Dispose()
+    }
+    if ([BitConverter]::ToString($bytes).Replace('-', '') -ne $expected) {
       throw 'The download does not match its checksum. Nothing was installed.'
     }
 
