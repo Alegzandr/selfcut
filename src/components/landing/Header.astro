@@ -1,19 +1,27 @@
 ---
+import { docLangFor, docPath } from '../../docs/langs';
+import { langByCode, type LangCode } from '../../landing/langs';
 import type { LandingStrings } from '../../landing/strings';
 
 interface Props {
   strings: LandingStrings;
-  /** The current language's own landing page: the wordmark links home. */
-  home: string;
+  code: LangCode;
+  /** The header of a documentation page: the section links lead back home. */
+  docs?: boolean;
 }
 
-const { strings, home } = Astro.props;
+const { strings, code, docs = false } = Astro.props;
+
+// The current language's own landing page: the wordmark links home.
+const home = `/${langByCode(code).path}`;
+const base = docs ? home : '';
+const docLang = docLangFor(code);
 
 const LINKS = [
-  { href: '#features', label: strings['footer.features'] },
-  { href: '#formats', label: strings['nav.formats'] },
-  { href: '#privacy', label: strings['nav.privacy'] },
-  { href: '#faq', label: strings['footer.faq'] },
+  { href: `${base}#features`, label: strings['footer.features'] },
+  { href: `${base}#formats`, label: strings['nav.formats'] },
+  { href: `${base}#privacy`, label: strings['nav.privacy'] },
+  { href: `${base}#faq`, label: strings['footer.faq'] },
 ];
 ---
 
@@ -23,6 +31,11 @@ const LINKS = [
   >
   <nav aria-label={strings['nav.label']}>
     {LINKS.map((link) => <a href={link.href}>{link.label}</a>)}
+    <a
+      href={`/${docPath(docLang)}`}
+      hreflang={docLang === code ? undefined : docLang}
+      aria-current={docs ? 'true' : undefined}>{strings['nav.docs']}</a
+    >
   </nav>
   <a class="btn btn-primary" href="/app/">{strings['header.cta']}</a>
 </header>
@@ -73,7 +86,8 @@ const LINKS = [
     text-decoration: none;
     transition: color 0.15s ease-out;
   }
-  nav a:hover {
+  nav a:hover,
+  nav a[aria-current] {
     color: var(--text);
   }
 
@@ -84,7 +98,8 @@ const LINKS = [
     font-size: 0.9375rem;
   }
 
-  @media (max-width: 52rem) {
+  /* Where the longest navigation, Spanish, stops fitting on one line. */
+  @media (max-width: 60rem) {
     header {
       grid-template-columns: 1fr auto;
       height: 3.5rem;

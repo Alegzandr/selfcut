@@ -15,6 +15,7 @@
   "nav.label": "Abschnitte",
   "nav.formats": "Formate",
   "nav.privacy": "Datenschutz",
+  "nav.docs": "Dokumentation",
 
   "hero.title": "Hier geschnitten.<br /><em>Überall gesehen.</em>",
   "hero.lead": "Ein vollständiger Videoeditor, der auf deinem eigenen Rechner oder Smartphone läuft: Timeline, Untertitel, Farbkorrektur, getrackte Masken, Export bis 4K. Dein Material wird nie hochgeladen.",
@@ -106,6 +107,7 @@
   "footer.tagline": "SelfCut · Kostenloser Videoschnitt, direkt im Browser",
   "footer.navLabel": "Links in der Fußzeile",
   "footer.editor": "Editor",
+  "footer.docs": "Dokumentation",
   "footer.features": "Funktionen",
   "footer.faq": "Häufige Fragen",
   "footer.langLabel": "Sprache",

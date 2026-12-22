@@ -1,0 +1,14 @@
+---
+// The French documentation: like the landing's, it has no language prefix.
+// Every other language is served by ../[lang]/docs/[...page].astro.
+import Docs from '../../layouts/Docs.astro';
+import { docRoutes } from '../../docs/content';
+
+export function getStaticPaths() {
+  return docRoutes().map(({ page, id }) => ({ params: { page }, props: { id } }));
+}
+
+const { id } = Astro.props;
+---
+
+<Docs lang="fr" id={id} />

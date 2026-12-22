@@ -15,6 +15,7 @@
   "nav.label": "Sections",
   "nav.formats": "Formats",
   "nav.privacy": "Privacy",
+  "nav.docs": "Docs",
 
   "hero.title": "Edited here.<br /><em>Seen everywhere.</em>",
   "hero.lead": "A complete video editor that runs on your own computer or phone: timeline, captions, grading, tracked masks, export up to 4K. Your footage is never uploaded.",
@@ -106,6 +107,7 @@
   "footer.tagline": "SelfCut · Free video editing, straight in the browser",
   "footer.navLabel": "Footer links",
   "footer.editor": "Editor",
+  "footer.docs": "Documentation",
   "footer.features": "Features",
   "footer.faq": "FAQ",
   "footer.langLabel": "Language",

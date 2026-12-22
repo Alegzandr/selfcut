@@ -558,6 +558,7 @@
   "menu.playback.loop": "Bereich wiederholen",
   "menu.playback.regionIn": "Bereichsanfang setzen",
   "menu.playback.regionOut": "Bereichsende setzen",
+  "menu.help.docs": "Dokumentation",
   "menu.help.shortcuts": "Tastaturkürzel",
   "menu.help.about": "Über SelfCut",
   "preferences.title": "Einstellungen",

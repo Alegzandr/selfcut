@@ -1,0 +1,73 @@
+---
+// Every page, by group. Rendered twice: as the sticky column on a wide screen,
+// and inside a <details> above the page on a narrow one.
+import { docSummary } from '../../docs/content';
+import { docPath, type DocLang } from '../../docs/langs';
+import { DOC_GROUPS, type DocPageId } from '../../docs/pages';
+import { DOC_STRINGS } from '../../docs/strings';
+
+interface Props {
+  lang: DocLang;
+  current?: DocPageId;
+}
+
+const { lang, current } = Astro.props;
+const strings = DOC_STRINGS[lang];
+---
+
+<nav aria-label={strings.navLabel}>
+  {
+    DOC_GROUPS.map((group) => (
+      <div class="group">
+        <p>{strings.groups[group.id]}</p>
+        <ul>
+          {group.pages.map((id) => (
+            <li>
+              <a href={`/${docPath(lang, id)}`} aria-current={id === current ? 'page' : undefined}>
+                {docSummary(lang, id).nav}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))
+  }
+</nav>
+
+<style>
+  nav {
+    font-size: 0.9375rem;
+    line-height: 1.4;
+  }
+  .group + .group {
+    margin-top: 1.75rem;
+  }
+  p {
+    font-family: var(--font-display);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin-bottom: 0.4rem;
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+  }
+  a {
+    display: block;
+    padding: 0.4rem 0;
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.15s ease-out;
+  }
+  a:hover {
+    color: var(--text);
+  }
+  a[aria-current] {
+    color: var(--accent-text);
+  }
+  @media (pointer: coarse) {
+    a {
+      padding-block: 0.65rem;
+    }
+  }
+</style>

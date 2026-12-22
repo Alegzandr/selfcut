@@ -125,7 +125,7 @@ npm run lint       # oxlint
 npm run build      # tsc + astro build
 ```
 
-## Two pages, one build
+## Three parts, one build
 
 The site is an Astro static build. The SEO landing ships one page per language
 (`src/pages/index.astro` for French at `/`, `src/pages/[lang]/index.astro` for
@@ -133,6 +133,16 @@ The site is an Astro static build. The SEO landing ships one page per language
 and the sections in `src/components/landing/`. Copy lives in
 `src/landing/locales/*.json`, checked against the English key set at typecheck
 time; `src/pages/404.astro` renders the same page for unknown paths.
+
+The documentation is at `/docs/` in French and `/en/docs/` in English, the two
+languages it is written in; the others link to the English pages. The text is
+Markdown in `src/docs/content/<lang>/`, one file per page, listed in order in
+`src/docs/pages.ts`. Two notations keep it honest about the editor:
+`` `ui:menu.file/menu.file.export` `` prints the labels the editor shows for
+those keys, and `` `key:ctrl+E` `` prints a shortcut with the reader's key names.
+A key that no longer exists fails the build and `src/docs/docs.test.ts`. The
+shortcuts page is drawn from `src/ui/shortcutGroups.ts`, the list behind the
+editor's own `?` panel. To add a language, see `src/docs/langs.ts`.
 
 The editor is `src/pages/app/index.astro`: a bare shell whose only script
 imports `src/main.tsx`. Deliberately not an Astro island - the app mounts its
@@ -225,6 +235,7 @@ src/
   lib/        persistence (IndexedDB), project file, OPFS scratch, fonts, subtitles, helpers
   i18n/       locales (en, fr, de, es, pt-BR)
   landing/    landing copy, schema, language list
+  docs/       documentation: Markdown pages, table of contents, rendering
 ```
 
 ## Decisions made along the way
