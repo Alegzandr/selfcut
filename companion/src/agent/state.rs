@@ -8,6 +8,7 @@ use tokio::time::Instant;
 
 use super::jobs::Jobs;
 use super::projects::Projects;
+use super::scope::Scope;
 use crate::app::App;
 use crate::error::{ApiError, Result};
 use crate::hub::{Access, AgentInfo, PageId, PageInfo, Role};
@@ -89,21 +90,30 @@ impl State {
     }
 
     /// The project a call is about, which becomes the agent's current one.
-    pub fn resolve(&self, app: &App, agent: &str, project: Option<&str>) -> Result<Target> {
+    pub fn resolve(
+        &self,
+        app: &App,
+        scope: &Scope,
+        agent: &str,
+        project: Option<&str>,
+    ) -> Result<Target> {
         let target = match project {
-            None | Some("") => self.current(app, agent)?,
+            None | Some("") => self.current(app, scope, agent)?,
             Some("live") => Target::Live(front_tab(app).ok_or_else(no_tab)?),
             Some(id) => {
                 // A file opened in a tab and from disk holds the same id twice.
                 // The agent means the one it is working on.
                 let mine = self.projects.current(app, agent);
-                let mine = mine.filter(|current| self.projects.answers_to(current, id));
+                let mine = mine
+                    .filter(|current| self.projects.answers_to(current, id))
+                    .filter(|current| self.projects.find(app, scope, current).is_some());
                 let tab = tabs(app).into_iter().find(|tab| holds(tab, id));
                 match (mine, tab) {
                     (Some(mine), _) => Target::Disk(mine),
                     (None, Some(tab)) => Target::Live(live(&tab)),
                     (None, None) => {
-                        Target::Disk(self.projects.find(app, id).ok_or_else(|| unknown(app, id))?)
+                        let found = self.projects.find(app, scope, id);
+                        Target::Disk(found.ok_or_else(|| unknown(app, scope, id))?)
                     }
                 }
             }
@@ -138,11 +148,11 @@ impl State {
         }
     }
 
-    fn current(&self, app: &App, agent: &str) -> Result<Target> {
+    fn current(&self, app: &App, scope: &Scope, agent: &str) -> Result<Target> {
         if let Some(id) = self.projects.current(app, agent) {
-            return match self.projects.find(app, &id) {
+            return match self.projects.find(app, scope, &id) {
                 Some(id) => Ok(Target::Disk(id)),
-                None => Err(unknown(app, &id)),
+                None => Err(unknown(app, scope, &id)),
             };
         }
         let last = self.inner().live.get(agent).cloned();
@@ -212,9 +222,9 @@ fn no_project() -> ApiError {
     )
 }
 
-fn unknown(app: &App, id: &str) -> ApiError {
-    let open: Vec<_> =
-        app.agent.projects.list().into_iter().map(|open| format!("\"{}\"", open.id)).collect();
+fn unknown(app: &App, scope: &Scope, id: &str) -> ApiError {
+    let open = app.agent.projects.list(scope);
+    let open: Vec<_> = open.into_iter().map(|open| format!("\"{}\"", open.id)).collect();
     let open = if open.is_empty() { "none".to_owned() } else { open.join(", ") };
     ApiError::not_found(format!(
         "No open project has the id \"{id}\". Open from disk: {open}. Call list_projects for all \

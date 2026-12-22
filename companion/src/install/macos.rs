@@ -1,9 +1,10 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{copy_executable, run_quietly, sibling, swap};
+use super::{copy_executable, run_quietly, sibling};
 use crate::config::VERSION;
 use crate::platform::spawn_detached;
 
@@ -40,6 +41,11 @@ const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 "#;
 
+/// What `put` replaces.
+pub fn target(home: &Path) -> PathBuf {
+    bundle(home)
+}
+
 fn bundle(home: &Path) -> PathBuf {
     home.join(APP)
 }
@@ -71,6 +77,30 @@ pub fn put(new: &Path, home: &Path) -> io::Result<()> {
         let _ = std::fs::remove_dir_all(&temp);
     }
     made
+}
+
+/// The two change places in one step, so that a machine turned off in the
+/// middle has one or the other.
+fn swap(new: &Path, app: &Path) -> io::Result<()> {
+    if !app.exists() {
+        return std::fs::rename(new, app);
+    }
+    let path = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (from, to) = (path(new)?, path(app)?);
+    // SAFETY: both strings are null-terminated and live through the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
+        // Only APFS can, and it is what macOS has required for its own disk
+        // since 10.15. A home on another disk is swapped in two steps.
+        let old = sibling(app, "old");
+        std::fs::rename(app, &old)?;
+        std::fs::rename(new, app).inspect_err(|_| {
+            let _ = std::fs::rename(&old, app);
+        })?;
+        std::fs::rename(&old, new)?;
+    }
+    // Now the one before. Where it does not go, it goes at the next start.
+    let _ = std::fs::remove_dir_all(new);
+    Ok(())
 }
 
 fn make(exe: &Path, app: &Path) -> io::Result<()> {

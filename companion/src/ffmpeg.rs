@@ -263,12 +263,21 @@ impl Args {
         self
     }
 
-    /// What must precede every input that came from somewhere else: a playlist
-    /// dressed as a video may not make ffmpeg open a URL.
+    /// What must precede every input that came from somewhere else. ffmpeg goes
+    /// by the content, whatever the name: a playlist or a manifest dressed as a
+    /// video may neither make it open a URL nor another file of this machine.
     pub fn untrusted(&mut self) -> &mut Self {
-        self.all(["-protocol_whitelist", "file,pipe"])
+        self.all(["-protocol_whitelist", "file,pipe", "-format_whitelist", CONTAINERS])
     }
 }
+
+/// The demuxers behind the extensions in `files.rs`, which all keep what they
+/// play in one file. `image2` is what a picture opens with when its name says
+/// so: at most it goes on to the next number in the same folder. ffmpeg ignores
+/// the names a version does not know.
+const CONTAINERS: &str = "mov,matroska,webm,mpegts,avi,asf,mpeg,mpegvideo,flv,mxf,ogg,mp3,wav,\
+                          aac,flac,image2,png_pipe,jpeg_pipe,webp_pipe,gif,gif_pipe,bmp_pipe,\
+                          svg_pipe";
 
 /// How to feed and set up one video encoder.
 pub struct Video {

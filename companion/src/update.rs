@@ -7,6 +7,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,11 +19,11 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, watch};
 
 use crate::app::{App, Exit};
-use crate::config::VERSION;
+use crate::config;
 use crate::encode::blocking;
 use crate::error::{ApiError, Result};
 use crate::util::{hex, unhex};
-use crate::{install, log};
+use crate::{install, log, trial};
 
 const EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 /// Many times what the binary weighs, and nothing for a disk.
@@ -42,6 +43,19 @@ pub struct Source {
 }
 
 impl Source {
+    /// GitHub, except in a test of a debug build.
+    pub fn of_this_build() -> Option<Self> {
+        #[cfg(debug_assertions)]
+        return crate::rehearsal::releases().map(|base| Self {
+            releases: format!("{base}/releases"),
+            downloads: format!("{base}/dl/"),
+            key: None,
+            https_only: false,
+        });
+        #[cfg(not(debug_assertions))]
+        Some(Self::github())
+    }
+
     pub fn github() -> Self {
         Self {
             releases: "https://api.github.com/repos/Alegzandr/selfcut/releases?per_page=30".into(),
@@ -73,7 +87,7 @@ impl Version {
     }
 
     pub fn current() -> Self {
-        Self::parse(VERSION).expect("Cargo.toml has a plain version")
+        Self::parse(config::version()).expect("Cargo.toml has a plain version")
     }
 }
 
@@ -251,22 +265,40 @@ fn fetch(source: &Source, update: &Update, path: &Path) -> Result<()> {
     file.sync_all().map_err(failed)
 }
 
-/// Does it start here, and is it what it says? Better known before the swap.
-fn try_out(path: &Path, version: Version) -> Result<()> {
+/// Is it what it says, and does it work here? Better known before the swap. It
+/// gets `folder` for its state, and leaves the real one alone.
+fn try_out(path: &Path, version: Version, folder: &Path) -> Result<()> {
     install::make_executable(path).map_err(failed)?;
-    match install::version_of(path) {
-        Some(found) if found == version => Ok(()),
-        _ => Err(failed("it does not run on this machine")),
+    if install::version_of(path) != Some(version) {
+        return Err(failed("it does not run on this machine"));
+    }
+    let mut test = Command::new(path);
+    test.arg("self-test").env("SELFCUT_STATE_DIR", folder.join("state"));
+    match install::ask(&mut test, config::patience(SELF_TEST)) {
+        Some(_) => Ok(()),
+        None => Err(failed("it does not pass its own test on this machine")),
     }
 }
+
+/// It takes about a second.
+const SELF_TEST: Duration = Duration::from_secs(60);
 
 /// Look, download, verify and swap. Blocking. `None` when already current.
 pub fn apply(source: &Source, state_dir: &Path) -> Result<Option<Version>> {
     let Some(update) = check(source, Version::current())? else { return Ok(None) };
+    // Twice a day until a newer one comes out.
+    if trial::is_refused(state_dir, update.version) {
+        return Ok(None);
+    }
+    let installed = || install::installed_exe().and_then(|exe| install::version_of(&exe));
+    if trial::version(state_dir) == Some(update.version) && installed() == Some(update.version) {
+        return Ok(Some(update.version));
+    }
     let scratch = crate::scratch::Scratch::new(state_dir).map_err(failed)?;
     let new = download(source, &update, scratch.path())?;
-    try_out(&new, update.version)?;
-    install::put(&new).map_err(failed)?;
+    try_out(&new, update.version, scratch.path())?;
+    trial::begin(state_dir, update.version).map_err(failed)?;
+    install::put(&new).inspect_err(|_| trial::end(state_dir)).map_err(failed)?;
     Ok(Some(update.version))
 }
 
@@ -345,7 +377,7 @@ impl Updates {
 async fn restart_when_idle(app: App) {
     let mut idle = 0;
     while idle < 2 {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(config::patience(Duration::from_secs(30))).await;
         idle = if app.is_idle() { idle + 1 } else { 0 };
     }
     app.exit(Exit::Restart);
@@ -369,7 +401,7 @@ mod tests {
         for bad in ["1.0", "1.0.0.0", "1.0.0-beta", "v1.0.0", "1.+1.0", "01.0.0", "", "1..0"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
-        assert_eq!(Version::current().to_string(), VERSION);
+        assert_eq!(Version::current().to_string(), config::VERSION);
     }
 
     /// Serves fixed bodies by path, as long as the process lives.

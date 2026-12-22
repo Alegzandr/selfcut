@@ -11,7 +11,7 @@ import { describeAsset, describePlacement } from './commands/describe';
 import { unknownId } from './commands/edit/context';
 import { placedClips } from './commands/edit/diff';
 import { transact, whenIdle } from './commands/edit/transaction';
-import { companionFetch, type Connection } from './connection';
+import { CompanionError, companionFetch, type Connection } from './connection';
 import { convertMediaItem } from './convert';
 import type { CommandResult, MediaImportParams, MediaItem, MediaRelinkParams } from './protocol';
 
@@ -56,17 +56,23 @@ async function fetchMedia(item: MediaItem, { connection, signal }: MediaContext)
 /** Read a source the way an import does, conversion by the Companion included. */
 async function probeItem(item: MediaItem, file: File, ctx: MediaContext): Promise<ProbeResult> {
   const { connection, signal, progress } = ctx;
+  let refusal: CompanionError | null = null;
   const convert = () =>
     convertMediaItem(connection, item.mediaId, item, {
       signal,
       onProgress: (v) => progress(v, `Converting ${item.name}`),
+    }).catch((err: unknown) => {
+      if (err instanceof CompanionError) refusal = err;
+      throw err;
     });
   try {
     return await probeOrConvert(file, convert, { signal });
   } catch (err) {
     // The reason it was stopped, rather than what stopping it broke.
     throwIfAborted(signal);
-    throw err;
+    // The Companion had the last word on this file, and it saw more of it than
+    // the browser, whose own converter this page may not even have.
+    throw refusal ?? err;
   }
 }
 

@@ -78,7 +78,9 @@ It does not start with your computer.
 
 ## Updates
 
-They happen on their own, without a window or a question. The Companion waits until nobody is using it to restart.
+They happen on their own, without a window or a question. The Companion waits until nobody is using it to restart. If a new version does not start, the one before comes back by itself.
+
+You can also install it again over the old one. If an export is in progress, the installation waits up to a minute for it, then leaves the old version in place: do it again once the export is done.
 
 ## If it stops
 
@@ -135,4 +137,4 @@ Chrome and Edge. Safari does not let a website reach an app on your computer: th
 ~/.local/bin/selfcut-companion uninstall
 ```
 
-Your exports and your projects stay.
+Your exports and your projects stay. So do the copies kept from before an agent changed a project file: see [getting a project back](../troubleshooting/).

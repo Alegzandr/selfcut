@@ -162,7 +162,7 @@ export function startNativeExport(
     try {
       await renderFrames({
         ...sources,
-        connection: { baseUrl: connection.baseUrl, token: connection.token },
+        connection,
         encodeId,
         project,
         width,

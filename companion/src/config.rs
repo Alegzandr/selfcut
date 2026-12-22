@@ -42,11 +42,15 @@ pub struct Config {
     pub engine_idle: Duration,
     /// How long `/v1/pair` waits for the link carrying the same code.
     pub pair_wait: Duration,
+    /// How long a conversion may go without getting any further.
+    pub convert_stall: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    Run { link: Option<String> },
+    Run {
+        link: Option<String>,
+    },
     Mcp,
     Install,
     Uninstall,
@@ -54,6 +58,8 @@ pub enum Command {
     Doctor,
     Update,
     Quit,
+    /// Asked of a new version before it takes the place of another.
+    SelfTest,
     Version,
     Help,
 }
@@ -108,9 +114,16 @@ impl Config {
             install: true,
             engine_idle: Duration::from_secs(5 * 60),
             pair_wait: Duration::from_secs(20),
+            convert_stall: Duration::from_secs(2 * 60),
             home,
         };
         let mut command = None;
+        // The system hands us links that any page wrote. Whatever else comes
+        // with one was not put there by the person at the keyboard.
+        let args: Vec<OsString> = args.into_iter().collect();
+        if args.len() > 1 && args.iter().any(|arg| is_link(&arg.to_string_lossy())) {
+            return Err("a selfcut:// link comes alone, without options or commands".into());
+        }
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let text = arg.to_str().ok_or("an argument is not valid Unicode")?.to_owned();
@@ -143,6 +156,7 @@ impl Config {
                 "status" => command = Some(Command::Status),
                 "doctor" => command = Some(Command::Doctor),
                 "update" => command = Some(Command::Update),
+                "self-test" => command = Some(Command::SelfTest),
                 "quit" => command = Some(Command::Quit),
                 "version" => command = Some(Command::Version),
                 "help" => command = Some(Command::Help),
@@ -186,7 +200,7 @@ impl Config {
             args.push(name.into());
             args.push(value.as_ref().to_owned());
         };
-        if self.home.as_ref() != self.roots.first() {
+        if !self.has_default_roots() {
             self.roots.iter().for_each(|root| pair("--root", root));
         }
         if let Some(ffmpeg) = &self.ffmpeg {
@@ -213,6 +227,17 @@ impl Config {
         args
     }
 
+    /// The home, and the default folders where those are not in it.
+    fn has_default_roots(&self) -> bool {
+        match self.roots.as_slice() {
+            [home] => self.home.as_ref() == Some(home),
+            [home, folder] => {
+                self.home.as_ref() == Some(home) && self.projects_dir.parent() == Some(folder)
+            }
+            _ => false,
+        }
+    }
+
     /// Everything under one directory, on any free port. For tests.
     pub fn isolated(dir: &Path) -> Self {
         Self {
@@ -232,6 +257,7 @@ impl Config {
             install: false,
             engine_idle: Duration::from_secs(5 * 60),
             pair_wait: Duration::from_millis(300),
+            convert_stall: Duration::from_secs(2 * 60),
         }
     }
 
@@ -247,6 +273,22 @@ impl Config {
             None => format!("http://127.0.0.1:{}", self.port),
         }
     }
+}
+
+/// The version this binary goes by, which in a test need not be the real one.
+pub fn version() -> &'static str {
+    #[cfg(debug_assertions)]
+    return crate::rehearsal::version();
+    #[cfg(not(debug_assertions))]
+    VERSION
+}
+
+/// How long to wait for something, which in a test need not be as long.
+pub fn patience(time: Duration) -> Duration {
+    #[cfg(debug_assertions)]
+    return crate::rehearsal::shorter(time);
+    #[cfg(not(debug_assertions))]
+    time
 }
 
 pub fn is_link(text: &str) -> bool {
@@ -362,6 +404,36 @@ mod tests {
         // And survives being handed to another process.
         let (again, _) = Config::from_args(config.to_args()).unwrap();
         assert_eq!((again.roots, again.tray), (config.roots, false));
+    }
+
+    #[test]
+    fn every_root_is_handed_over_the_home_included() {
+        let home = std::env::home_dir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let (home, other) = (home.to_str().unwrap(), other.path().to_str().unwrap());
+        for roots in [vec![home, other], vec![other, home], vec![home]] {
+            let args = roots.iter().flat_map(|root| ["--root", root]);
+            let (config, _) = parse(&args.collect::<Vec<_>>()).unwrap();
+            let (again, _) = Config::from_args(config.to_args()).unwrap();
+            assert_eq!(again.roots, roots.iter().map(PathBuf::from).collect::<Vec<_>>());
+        }
+        let (default, _) = parse(&[]).unwrap();
+        assert!(!default.to_args().contains(&"--root".into()));
+    }
+
+    #[test]
+    fn a_link_comes_alone() {
+        let link = "selfcut://launch";
+        for args in [
+            &[link, "--allow-origin", "https://evil.example"][..],
+            &["--allow-origin", "https://evil.example", link],
+            &["--ffmpeg", link],
+            &[link, "--no-tray"],
+            &[link, "quit"],
+            &[link, link],
+        ] {
+            assert!(parse(args).unwrap_err().contains("alone"), "{args:?}");
+        }
     }
 
     #[cfg(unix)]

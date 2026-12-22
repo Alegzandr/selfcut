@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use crate::error::{ApiError, Result};
 use crate::hub::{CredentialId, Role};
 use crate::log;
+use crate::proof::{self, Key, matches};
 use crate::util::{Hash, lock, now_ms, random_token, same, sha256, write_private};
 
 /// From the click on the link to the page posting the same code.
@@ -62,6 +63,42 @@ pub struct Page {
     pub credential: CredentialId,
     pub role: Role,
     pub origin: String,
+    /// Which of the pages sharing the token this is, by its own account.
+    pub session: String,
+}
+
+/// Whose an encode or a conversion is. The token, with the id the page chose for
+/// itself: that one is no credential, and never counts without the first.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Owner {
+    pub credential: CredentialId,
+    pub session: String,
+}
+
+impl Page {
+    pub fn owner(&self) -> Owner {
+        Owner { credential: self.credential, session: self.session.clone() }
+    }
+}
+
+/// What a page says to be paired: that it knows the code, not the code.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PairRequest {
+    pub id: String,
+    pub nonce: String,
+    pub proof: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Paired {
+    pub token: String,
+    pub proof: String,
+}
+
+enum Taken {
+    Yes(Hash),
+    NotYet,
+    Forged,
 }
 
 /// What is kept on disk of a pairing: nothing that opens anything.
@@ -133,39 +170,74 @@ impl Auth {
         Ok(())
     }
 
-    /// Exchange a code for a token. The page usually posts it before the user
-    /// has let the browser open the link, so this waits for the link a while
-    /// rather than count every early question as a wrong code.
-    pub async fn pair(&self, code: &str, origin: &str) -> Result<String> {
+    /// Exchange the knowledge of a code for a token, and prove to know it too.
+    /// `port` is ours, never the one the page says. The page usually posts
+    /// before the user has let the browser open the link, so this waits for the
+    /// link a while rather than count every early question as a wrong code.
+    pub async fn pair(&self, ask: &PairRequest, origin: &str, port: u16) -> Result<Paired> {
         self.check_lockout()?;
-        if !is_token(code) {
+        if !is_token(&ask.id) || !is_token(&ask.nonce) {
             return Err(self.wrong_code());
         }
-        let hash = sha256(code);
         let mut changed = self.0.codes_changed.subscribe();
         let deadline = tokio::time::Instant::now() + self.0.pair_wait;
-        while !self.take_code(&hash) {
+        let hash = loop {
+            match self.take_code(ask, port) {
+                Taken::Yes(hash) => break hash,
+                // The code stays good: whoever saw the page's question may
+                // repeat its id, and must not use the code up with it.
+                Taken::Forged => return Err(self.wrong_code()),
+                Taken::NotYet => {}
+            }
             if tokio::time::timeout_at(deadline, changed.changed()).await.is_err() {
                 return Err(self.wrong_code());
             }
-        }
+        };
         let token = random_token();
         let mut state = lock(&self.0.state);
         state.add(sha256(&token), origin.to_owned(), Role::Tab, now_ms());
         self.save(&mut state)
             .map_err(|err| ApiError::internal(format!("The pairing cannot be saved: {err}.")))?;
         log!("paired with {origin}");
-        Ok(token)
+        let proof = proof::encode(&Key(&hash).pair_server(port, &ask.nonce, &token));
+        Ok(Paired { token, proof })
     }
 
-    fn take_code(&self, hash: &Hash) -> bool {
+    fn take_code(&self, ask: &PairRequest, port: u16) -> Taken {
         let mut state = lock(&self.0.state);
         let now = Instant::now();
-        let before = state.codes.len();
         state.codes.retain(|(_, until)| *until > now);
-        let expired = before - state.codes.len();
-        state.codes.retain(|(known, _)| !same(known, hash));
-        state.codes.len() + expired < before
+        let meant = state.codes.iter().position(|(code, _)| matches(&Key(code).id(), &ask.id));
+        let Some(at) = meant else { return Taken::NotYet };
+        let code = state.codes[at].0;
+        if !matches(&Key(&code).pair_client(port, &ask.nonce), &ask.proof) {
+            return Taken::Forged;
+        }
+        state.codes.remove(at);
+        Taken::Yes(code)
+    }
+
+    /// Shows that this is the Companion that knows the secret behind `id`: the
+    /// token of a page at `origin`, or without one the agent secret. Says
+    /// nothing else, and costs next to nothing.
+    pub fn prove(&self, id: &str, nonce: &str, origin: Option<&str>, port: u16) -> Result<String> {
+        let unknown = || ApiError::new("unknown", "Nothing here goes by this id.").status(404);
+        if !is_token(id) || !is_token(nonce) {
+            return Err(unknown());
+        }
+        let state = lock(&self.0.state);
+        let known: Vec<&Hash> = match origin {
+            Some(origin) => {
+                let pages = state.pages.iter().filter(|page| page.origin == origin);
+                pages.map(|page| &page.hash).collect()
+            }
+            None => vec![&self.0.secret],
+        };
+        // Every entry is compared, whichever matches.
+        let found = known.into_iter().fold(None, |found, hash| {
+            if matches(&Key(hash).id(), id) { Some(hash) } else { found }
+        });
+        Ok(proof::encode(&Key(found.ok_or_else(unknown)?).prove(port, nonce)))
     }
 
     fn check_lockout(&self) -> Result<()> {
@@ -303,7 +375,12 @@ impl State {
 
 impl PageCredential {
     fn page(&self) -> Page {
-        Page { credential: self.id, role: self.role, origin: self.origin.clone() }
+        Page {
+            credential: self.id,
+            role: self.role,
+            origin: self.origin.clone(),
+            session: String::new(),
+        }
     }
 }
 
@@ -344,6 +421,16 @@ mod tests {
         Auth::new(dir, "secret", Duration::from_millis(50))
     }
 
+    const PORT: u16 = 47811;
+
+    /// What a page that knows `code` posts to `port`.
+    fn ask(code: &str, port: u16) -> PairRequest {
+        let (hash, nonce) = (sha256(code), random_token());
+        let key = Key(&hash);
+        let proof = proof::encode(&key.pair_client(port, &nonce));
+        PairRequest { id: proof::encode(&key.id()), nonce, proof }
+    }
+
     fn own() -> [String; 2] {
         ["http://127.0.0.1:1".into(), "http://localhost:1".into()]
     }
@@ -354,8 +441,12 @@ mod tests {
         let first = auth(dir.path());
         let code = random_token();
         first.expect_code(&code).unwrap();
-        let token = first.pair(&code, EDITOR).await.unwrap();
-        assert_eq!(first.pair(&code, EDITOR).await.unwrap_err().code, "wrong_code");
+        let request = ask(&code, PORT);
+        let Paired { token, proof } = first.pair(&request, EDITOR, PORT).await.unwrap();
+        let expected = Key(&sha256(&code)).pair_server(PORT, &request.nonce, &token);
+        assert_eq!(proof, proof::encode(&expected));
+        let again = first.pair(&ask(&code, PORT), EDITOR, PORT).await;
+        assert_eq!(again.unwrap_err().code, "wrong_code");
 
         let auth = auth(dir.path());
         let page = auth.page(&token, Some(EDITOR), &own()).unwrap();
@@ -379,7 +470,7 @@ mod tests {
         let code = random_token();
         let asking = tokio::spawn({
             let (auth, code) = (auth.clone(), code.clone());
-            async move { auth.pair(&code, EDITOR).await }
+            async move { auth.pair(&ask(&code, PORT), EDITOR, PORT).await }
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
         auth.expect_code(&random_token()).unwrap();
@@ -392,11 +483,56 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let auth = auth(dir.path());
         for _ in 0..MAX_WRONG {
-            assert_eq!(auth.pair("short", EDITOR).await.unwrap_err().code, "wrong_code");
+            let short = PairRequest { id: "short".into(), ..ask("short", PORT) };
+            assert_eq!(auth.pair(&short, EDITOR, PORT).await.unwrap_err().code, "wrong_code");
         }
         let code = random_token();
         auth.expect_code(&code).unwrap();
-        assert_eq!(auth.pair(&code, EDITOR).await.unwrap_err().code, "pairing_locked");
+        let late = auth.pair(&ask(&code, PORT), EDITOR, PORT).await;
+        assert_eq!(late.unwrap_err().code, "pairing_locked");
+    }
+
+    #[tokio::test]
+    async fn a_question_overheard_on_another_port_is_worth_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = auth(dir.path());
+        let code = random_token();
+        auth.expect_code(&code).unwrap();
+        // What a program squatting the port next to ours was asked, sent on.
+        let overheard = ask(&code, PORT + 1);
+        let relayed = auth.pair(&overheard, EDITOR, PORT).await;
+        assert_eq!(relayed.unwrap_err().code, "wrong_code");
+        assert!(auth.pair(&ask(&code, PORT), EDITOR, PORT).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn it_proves_each_secret_to_its_holder_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = auth(dir.path());
+        let code = random_token();
+        auth.expect_code(&code).unwrap();
+        let token = auth.pair(&ask(&code, PORT), EDITOR, PORT).await.unwrap().token;
+        let nonce = random_token();
+        let id = |secret: &str| proof::encode(&Key(&sha256(secret)).id());
+        let prove = |secret: &str, origin| auth.prove(&id(secret), &nonce, origin, PORT);
+        let expected = |secret: &str| proof::encode(&Key(&sha256(secret)).prove(PORT, &nonce));
+        assert_eq!(prove(&token, Some(EDITOR)).unwrap(), expected(&token));
+        assert_eq!(prove("secret", None).unwrap(), expected("secret"));
+        for (secret, origin) in [
+            (&*token, Some(OTHER)),
+            (&*token, None),
+            ("secret", Some(EDITOR)),
+            (&*random_token(), Some(EDITOR)),
+        ] {
+            let error = prove(secret, origin).unwrap_err();
+            assert_eq!((&*error.code, error.status), ("unknown", 404));
+        }
+        // Asking wrong, however often, does not keep a page from pairing.
+        for _ in 0..50 {
+            assert!(auth.prove("x", &nonce, None, PORT).is_err());
+        }
+        auth.expect_code(&code).unwrap();
+        assert!(auth.pair(&ask(&code, PORT), EDITOR, PORT).await.is_ok());
     }
 
     #[test]

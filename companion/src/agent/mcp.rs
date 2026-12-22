@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::{AgentCall, catalog, schema};
-use crate::client::{Client, Lines};
+use crate::client::{Client, Lines, own_roots};
 use crate::config::{Config, VERSION};
 use crate::error::{ApiError, Result};
 use crate::hub::AgentInfo;
@@ -149,10 +149,11 @@ impl Backend for Companion {
 
     fn call(
         &self,
-        call: AgentCall,
+        mut call: AgentCall,
         events: mpsc::UnboundedSender<Value>,
     ) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
+            call.roots = own_roots(&self.config);
             let body = serde_json::to_value(&call).unwrap_or_default();
             let mut lines = self.stream(&body).await?;
             while let Some(line) = lines.next().await {
@@ -307,7 +308,8 @@ impl<B: Backend> Server<B> {
         let token = params.get("_meta").map(|meta| meta["progressToken"].clone());
         let token = token.filter(|token| token.is_string() || token.is_number());
         let arguments = params.remove("arguments").unwrap_or_default();
-        let call = AgentCall { tool, arguments, client: self.session.agent.clone() };
+        let client = self.session.agent.clone();
+        let call = AgentCall { tool, arguments, client, roots: None };
         let structured = self.session.version >= STRUCTURED_SINCE;
         let (backend, out) = (self.backend.clone(), self.out.clone());
         let calls = self.running.clone();

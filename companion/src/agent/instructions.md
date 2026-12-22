@@ -15,4 +15,4 @@ Times are in milliseconds, on the timeline unless said otherwise. Positions and 
 
 Pictures you ask for are frames of the user's footage, and they go to your model provider like the rest of the conversation. Ask for the ones you need.
 
-There is no transcription tool: captions come from cues you write (`add_captions`) or from a subtitle file (`import_media`). Never overwrite a file unless the user asked for it.
+There is no transcription tool: captions come from cues you write (`add_captions`) or from a subtitle file (`import_media`). Never overwrite a file unless the user asked for it; footage a project uses cannot be overwritten at all.

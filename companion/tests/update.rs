@@ -62,11 +62,29 @@ fn a_new_release_takes_the_place_of_the_installed_one() {
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
     std::fs::write(&exe, b"the old one").unwrap();
 
-    // Anything that answers `version` will do, and a script does.
+    // A tenth of the usual patience, and no other effect here.
+    // SAFETY: as above.
+    unsafe { std::env::set_var("SELFCUT_REHEARSAL", "1") };
+
+    // Anything that answers what it is asked will do, and a script does.
     let lying = source("companion-v99.0.0", b"#!/bin/sh\necho 98.0.0\n");
     let error = update::apply(&lying, &state).unwrap_err();
     assert!(error.message.contains("does not run"), "{}", error.message);
     assert_eq!(std::fs::read(&exe).unwrap(), b"the old one");
+
+    // Says the right number, then does not work, or never says whether it does.
+    for bad in [
+        &b"#!/bin/sh\n[ $1 = version ] && echo 99.0.0\n"[..],
+        b"#!/bin/sh\n[ $1 = version ] && echo 99.0.0 || exec sleep 60\n",
+    ] {
+        let error = update::apply(&source("companion-v99.0.0", bad), &state).unwrap_err();
+        assert!(error.message.contains("its own test"), "{}", error.message);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"the old one");
+    }
+    let mute = source("companion-v99.0.0", b"#!/bin/sh\nexec sleep 60\n");
+    let started = std::time::Instant::now();
+    assert!(update::apply(&mute, &state).is_err());
+    assert!(started.elapsed().as_secs() < 40);
 
     let good = source("companion-v99.0.0", b"#!/bin/sh\necho 99.0.0\n");
     let applied = update::apply(&good, &state).unwrap();
@@ -74,6 +92,8 @@ fn a_new_release_takes_the_place_of_the_installed_one() {
     assert_eq!(install::version_of(&exe), applied);
     assert_eq!(std::fs::read_dir(exe.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(std::fs::read_dir(state.join("tmp")).unwrap().count(), 0);
+    // Kept, until the new one has run for a while.
+    assert_eq!(std::fs::read(state.join("previous/selfcut-companion")).unwrap(), b"the old one");
 
     let old = source("companion-v0.0.1", b"#!/bin/sh\necho 0.0.1\n");
     assert_eq!(update::apply(&old, &state).unwrap(), None);

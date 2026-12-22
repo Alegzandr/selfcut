@@ -5,6 +5,7 @@ import { appModuleUrl } from './appModule';
 import { expect, ffprobe, test, type Rig } from './companion-rig';
 
 /** An agent working on what the user is looking at. */
+test.use({ usualPorts: true });
 
 /**
  * Pair the tab with the Companion. The page hands a `selfcut://` link to the
@@ -12,7 +13,7 @@ import { expect, ffprobe, test, type Rig } from './companion-rig';
  */
 async function pair(page: Page, rig: Rig): Promise<void> {
   await page.exposeFunction('openInOs', (url: string) => rig.command(url).then(() => {}));
-  await page.addInitScript((port) => {
+  await page.addInitScript(() => {
     const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!;
     Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
       ...src,
@@ -21,22 +22,7 @@ async function pair(page: Page, rig: Rig): Promise<void> {
         void (window as unknown as { openInOs: (url: string) => void }).openInOs(url);
       },
     });
-    // The editor knows three ports. The one of this test stands in for them, so
-    // that a Companion of the person running it is left alone.
-    const real = window.fetch;
-    window.fetch = (input, init) => {
-      const url = String(input instanceof Request ? input.url : input);
-      return /^http:\/\/127\.0\.0\.1:4781[1-3]\//.test(url)
-        ? real(url.replace(/:4781[1-3]/, `:${port}`), init)
-        : real(input, init);
-    };
-    const Socket = window.WebSocket;
-    window.WebSocket = class extends Socket {
-      constructor(url: string | URL, protocols?: string | string[]) {
-        super(String(url).replace(/:4781[1-3]/, `:${port}`), protocols);
-      }
-    };
-  }, rig.port);
+  });
   await page.goto('/app/');
   await expect(page.getByText('Drop your clips')).toBeVisible();
   const store = await appModuleUrl(page, '/src/companion/store.ts');
@@ -84,6 +70,8 @@ async function setAccess(page: Page, access: 'edit' | 'view' | 'off'): Promise<v
 }
 
 test('an agent edits the project the user has open', async ({ page, rig, agent }) => {
+  // Started with the folders of this test, which a link cannot name.
+  await agent.do('companion_status');
   await pair(page, rig);
   const status = await agent.do('companion_status');
   expect(status.tabs).toHaveLength(1);
@@ -122,6 +110,8 @@ test('an agent edits the project the user has open', async ({ page, rig, agent }
 });
 
 test('the user decides, and leaves when they want', async ({ page, rig, agent }) => {
+  // Started with the folders of this test, which a link cannot name.
+  await agent.do('companion_status');
   await pair(page, rig);
   await agent.do('get_project');
   await setAccess(page, 'view');

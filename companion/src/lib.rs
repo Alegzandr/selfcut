@@ -19,10 +19,14 @@ pub mod log;
 pub mod media;
 pub mod outputs;
 pub mod platform;
+pub mod proof;
+#[cfg(debug_assertions)]
+pub mod rehearsal;
 mod run;
 mod scratch;
 pub mod server;
 mod tray;
+mod trial;
 pub mod update;
 pub mod util;
 pub mod web;

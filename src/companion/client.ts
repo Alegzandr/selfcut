@@ -1,5 +1,5 @@
 import { APP_VERSION } from '../app/config';
-import { companionJson, type Connection } from './connection';
+import { companionJson, connectionTo, credentials, retire, type Connection } from './connection';
 import {
   COMPANION_PORTS,
   COMPANION_PROTOCOL,
@@ -8,6 +8,7 @@ import {
   type CompanionHello,
   type CompanionStatus,
 } from './protocol';
+import { pairingProof, provesPairing, provesToken, randomToken, secretOf, type Secret } from './proof';
 import {
   COMPANION_KEY,
   readRecord,
@@ -24,6 +25,11 @@ import {
  * permission prompt, and says how it ended. The other is QUIET (a page load, a
  * dropped connection, the tab coming back): it runs only where no prompt can
  * appear, opens nothing, and fails without a word.
+ *
+ * Whoever answers on a port is a stranger until it has proved otherwise (see
+ * `proof.ts`), and all three are asked side by side: another program on the
+ * first one must neither learn anything nor hide the Companion on the next. The
+ * token is only ever sent to a `Proven` address.
  */
 
 export type LoopbackPermission = 'granted' | 'prompt' | 'denied' | 'unsupported';
@@ -66,6 +72,8 @@ export interface ClientDeps {
 
 /** A closed port refuses at once; a wedged one must not hold the others up. */
 const HELLO_TIMEOUT_MS = 2_000;
+/** Longer than the 20 s a Companion holds a pairing whose link is on its way. */
+const PAIR_HOLD_MS = 25_000;
 const POLL_MS = 700;
 /** Time for the browser's "open this app?" question, then for the app to start. */
 const LAUNCH_DEADLINE_MS = 30_000;
@@ -100,8 +108,33 @@ const CLOSE_REVOKED = 4401;
 const CLOSE_PROTOCOL = 4426;
 
 interface Found {
+  port: number;
   baseUrl: string;
   hello: CompanionHello;
+}
+
+/** One that showed it knows this browser's token, and may be sent it. */
+type Proven = Found & { readonly proven: true };
+
+/**
+ * What asking for a paired Companion came to. `unknown` is one that says it does
+ * not know this browser. That is no proof of anything either, so it may lead to
+ * pairing again, and never to dropping the pairing there is.
+ */
+type Look = Proven | 'unknown' | null;
+
+/** How one port answered to a pairing. */
+type PairEnd = { token: string } | 'incompatible' | 'error' | 'notPaired' | 'notFound';
+
+/** The first of several attempts to give more than a word, or null. */
+function firstOf<T>(attempts: Promise<T>[]): Promise<Exclude<T, string | null> | null> {
+  return Promise.any(
+    attempts.map(async (attempt) => {
+      const result = await attempt;
+      if (result === null || typeof result === 'string') throw new Error('nothing');
+      return result as Exclude<T, string | null>;
+    }),
+  ).catch(() => null);
 }
 
 export function createClient(deps: ClientDeps) {
@@ -130,59 +163,152 @@ export function createClient(deps: ClientDeps) {
     });
     const body = (await response.json()) as CompanionHello;
     if (!response.ok || body.app !== 'selfcut-companion') throw new Error('not a Companion');
-    return { baseUrl, hello: body };
+    return { port, baseUrl, hello: body };
+  }
+
+  /** Post to a port nobody vouches for yet. Null when it does not answer. */
+  function ask(found: Found, path: string, body: object, timeoutMs: number): Promise<Response | null> {
+    return fetch(`${found.baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => null);
+  }
+
+  async function prove(found: Found, secret: Secret): Promise<Look> {
+    const nonce = randomToken();
+    const response = await ask(found, '/v1/prove', { id: secret.id, nonce }, HELLO_TIMEOUT_MS);
+    const answer = (await response?.json().catch(() => null)) as
+      | { proof?: unknown; error?: { code?: unknown } }
+      | null
+      | undefined;
+    if (response?.ok && (await provesToken(secret, found.port, nonce, answer?.proof))) {
+      return { ...found, proven: true };
+    }
+    return response?.status === 404 && answer?.error?.code === 'unknown' ? 'unknown' : null;
   }
 
   /**
-   * The Companion on one of its three ports, or null.
+   * Let the browser ask its question about this device. False when nothing was
+   * there to bring it up.
    *
-   * All at once where the browser will not ask anything. Where it might, one at
-   * a time and without a timeout: aborting a request takes its permission
-   * prompt down with it, and three requests could mean three prompts.
+   * One port at a time and without a timeout: aborting a request takes its
+   * prompt down with it, and three requests could mean three prompts. Over at
+   * the first answer, or once the permission is settled: from then on the ports
+   * can be asked all at once, and one that never answers holds up nothing.
    */
-  async function find(mayPrompt: boolean, deadlineMs: number): Promise<Found | null> {
-    if (!mayPrompt) {
-      return Promise.any(COMPANION_PORTS.map((port) => hello(port, HELLO_TIMEOUT_MS))).catch(() => null);
+  async function settlePrompt(until: number): Promise<boolean> {
+    const over = new AbortController();
+    const decided = (async () => {
+      while (!over.signal.aborted && Date.now() < until) {
+        await wait(POLL_MS);
+        if ((await deps.permission()) !== 'prompt') return true;
+      }
+      return false;
+    })();
+    try {
+      for (const port of COMPANION_PORTS) {
+        const answered = hello(port, Math.max(1, until - Date.now())).then(
+          () => true,
+          () => false,
+        );
+        if (await Promise.race([answered, decided])) return true;
+      }
+      return false;
+    } finally {
+      over.abort();
     }
-    for (const port of COMPANION_PORTS) {
-      const found = await hello(port, deadlineMs).catch(() => null);
-      if (found) return found;
-    }
-    return null;
   }
 
-  async function waitFor(id: number, deadlineMs: number): Promise<Found | null> {
-    const until = Date.now() + deadlineMs;
+  /** The Companion this browser is paired with, on whichever port it is. */
+  async function find(secret: Secret, mayPrompt: boolean, until: number): Promise<Look> {
+    if (mayPrompt && !(await settlePrompt(until))) return null;
+    const looks = COMPANION_PORTS.map((port) =>
+      hello(port, HELLO_TIMEOUT_MS).then(
+        (found) => prove(found, secret),
+        () => null,
+      ),
+    );
+    return (await firstOf(looks)) ?? ((await Promise.all(looks)).includes('unknown') ? 'unknown' : null);
+  }
+
+  /** The same, for as long as it takes an app to start. */
+  async function waitFor(id: number, secret: Secret): Promise<Look> {
+    const until = Date.now() + LAUNCH_DEADLINE_MS;
     for (;;) {
       const permission = await deps.permission();
       alive(id);
       if (permission === 'denied') return null;
-      const found = await find(permission === 'prompt', Math.max(1, until - Date.now()));
+      const look = await find(secret, permission === 'prompt', until);
       alive(id);
-      if (found || Date.now() >= until) return found;
+      if (look || Date.now() >= until) return look;
       await wait(POLL_MS);
       alive(id);
     }
   }
 
-  async function pair(id: number): Promise<{ found: Found; token: string } | CompanionFailure> {
+  /**
+   * Pair with whoever received the code through the operating system.
+   *
+   * On the three ports side by side: which one is the Companion only shows once
+   * it proves that it holds the code, and it may well start long after an
+   * impostor has answered.
+   */
+  async function pair(id: number): Promise<{ token: string } | CompanionFailure> {
     // Safari never lets this through, so do not start an app the page will not
     // reach. Tried for real first: the day it does, this keeps working.
     if (deps.loopbackIsMixedContent()) {
-      const reachable = await find(false, HELLO_TIMEOUT_MS);
+      const reachable = await firstOf(COMPANION_PORTS.map((port) => hello(port, HELLO_TIMEOUT_MS)));
       alive(id);
       if (!reachable) return 'browser';
     }
-    const code = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    const code = randomToken();
+    const secret = await secretOf(code);
+    alive(id);
     set({ phase: 'launching', failure: null });
-    const deadline = Date.now() + PAIR_DEADLINE_MS;
+    const asked = Date.now();
+    const startsUntil = asked + LAUNCH_DEADLINE_MS;
     deps.openLink(`selfcut://pair?code=${code}`);
+    while ((await deps.permission()) === 'prompt' && !(await settlePrompt(startsUntil))) {
+      alive(id);
+      if (Date.now() >= startsUntil) return 'notFound';
+      await wait(POLL_MS);
+    }
+    alive(id);
 
-    const found = await waitFor(id, LAUNCH_DEADLINE_MS);
-    if (!found) return 'notFound';
-    if (found.hello.protocol !== COMPANION_PROTOCOL) throw new Incompatible();
+    let done = false;
+    const over = () => done || id !== generation;
+    const ends = COMPANION_PORTS.map((port) => pairOn(port, secret, asked, over));
+    const paired = await firstOf(ends);
+    done = true;
+    alive(id);
+    if (paired) return paired;
+    // Nobody proved a thing, so these are only words: they pick the sentence to
+    // show, and nothing else.
+    const words = await Promise.all(ends);
+    if (words.includes('incompatible')) throw new Incompatible();
+    if (words.includes('error')) return 'error';
+    return words.includes('notPaired') ? 'notPaired' : 'notFound';
+  }
 
+  /** One port's share of that. Asks nothing more once it is `over`. */
+  async function pairOn(port: number, secret: Secret, asked: number, over: () => boolean): Promise<PairEnd> {
+    let found: Found | null = null;
+    while (!found) {
+      found = await hello(port, HELLO_TIMEOUT_MS).catch(() => null);
+      if (over()) return 'notFound';
+      if (found) break;
+      if (Date.now() >= asked + LAUNCH_DEADLINE_MS) return 'notFound';
+      await wait(POLL_MS);
+      if (over()) return 'notFound';
+    }
+    if (found.hello.protocol !== COMPANION_PROTOCOL) return 'incompatible';
+
+    const deadline = asked + PAIR_DEADLINE_MS;
     const answered = Date.now();
+    let refused = false;
     let focused = false;
     let wake = () => {};
     const stopFocus = deps.onFocus(() => {
@@ -199,35 +325,36 @@ export function createClient(deps: ClientDeps) {
           });
         }
         focused = false;
-        alive(id);
-        if (at > 0 && Date.now() >= deadline) break;
-        const response = await fetch(`${found.baseUrl}/v1/pair`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code }),
-          cache: 'no-store',
-        }).catch(() => null);
-        alive(id);
+        if (over() || (at > 0 && Date.now() >= deadline)) break;
+        const nonce = randomToken();
+        const proof = await pairingProof(secret, port, nonce);
+        const response = await ask(found, '/v1/pair', { id: secret.id, nonce, proof }, PAIR_HOLD_MS);
         if (response?.ok) {
-          const { token } = (await response.json()) as { token: string };
-          alive(id);
-          return { found, token };
+          const given = (await response.json().catch(() => null)) as {
+            token?: unknown;
+            proof?: unknown;
+          } | null;
+          const token = given?.token;
+          // A token without a proof is an impostor's: as good as nobody there.
+          if (typeof token !== 'string') return 'notFound';
+          return (await provesPairing(secret, port, nonce, token, given?.proof)) ? { token } : 'notFound';
         }
         // Locked for a minute, whatever is posted: asking again only gets in
         // the way of the next click.
         if (response?.status === 429) return 'error';
+        refused ||= response !== null;
       }
     } finally {
       stopFocus();
     }
-    return 'notPaired';
+    return refused ? 'notPaired' : 'notFound';
   }
 
   /** Turn a reachable, paired Companion into a live session. */
-  async function open(id: number, found: Found, token: string): Promise<Connection> {
-    const connection: Connection = { baseUrl: found.baseUrl, token };
+  async function open(id: number, found: Proven, token: string): Promise<Connection> {
+    const connection = connectionTo(found.baseUrl, token);
     const response = await fetch(`${found.baseUrl}/v1/status`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: credentials(connection),
       cache: 'no-store',
     });
     alive(id);
@@ -273,6 +400,9 @@ export function createClient(deps: ClientDeps) {
     // The session is over whatever happens next, and its late callbacks with it.
     generation++;
     session = null;
+    // Another program may take the port over from here.
+    const { connection } = get();
+    if (connection) retire(connection);
     const gone = { connection: null, status: null, agents: [] };
     if (code === CLOSE_REVOKED) {
       dropToken(token);
@@ -333,35 +463,40 @@ export function createClient(deps: ClientDeps) {
       if (!asked && permission === 'prompt') return null;
 
       const { token } = readRecord();
-      let found: Found | null = null;
       if (token) {
         if (asked) set({ phase: 'connecting', failure: null });
-        found = await find(permission === 'prompt', LAUNCH_DEADLINE_MS);
+        const secret = await secretOf(token);
+        let look = await find(secret, permission === 'prompt', Date.now() + LAUNCH_DEADLINE_MS);
         alive(id);
-        if (!found && !asked) return null;
-        if (!found) {
+        if (!look && asked) {
           if (deps.loopbackIsMixedContent()) return fail('browser');
           set({ phase: 'launching' });
           deps.openLink('selfcut://launch');
-          found = await waitFor(id, LAUNCH_DEADLINE_MS);
+          look = await waitFor(id, secret);
+          if (!look) return await unreachable(id);
         }
-        if (!found) return await unreachable(id);
-        if (found.hello.protocol !== COMPANION_PROTOCOL) throw new Incompatible();
-        try {
-          return await open(id, found, token);
-        } catch (err) {
-          if (!(err instanceof Revoked)) throw err;
-          dropToken(token);
-          if (get().phase === 'lost') set({ phase: 'absent', failure: null });
+        if (look && look !== 'unknown') {
+          if (look.hello.protocol !== COMPANION_PROTOCOL) throw new Incompatible();
+          try {
+            return await open(id, look, token);
+          } catch (err) {
+            if (!(err instanceof Revoked)) throw err;
+            dropToken(token);
+            if (get().phase === 'lost') set({ phase: 'absent', failure: null });
+          }
         }
       }
-      if (!asked || !mayPair) return asked ? fail('notPaired') : null;
+      if (!asked) return null;
+      if (!mayPair) return fail('notPaired');
 
       const paired = await pair(id);
       if (paired === 'notFound') return await unreachable(id);
       if (typeof paired === 'string') return fail(paired);
       writeRecord({ token: paired.token });
-      return await open(id, paired.found, paired.token);
+      const found = await find(await secretOf(paired.token), false, 0);
+      alive(id);
+      if (!found || found === 'unknown') throw new Error('the Companion left as it was paired');
+      return await open(id, found, paired.token);
     } catch (err) {
       if (err instanceof Superseded) return null;
       if (err instanceof Incompatible) return id === generation ? incompatible(asked) : null;
@@ -469,13 +604,6 @@ export function createClient(deps: ClientDeps) {
 }
 
 export type CompanionClient = ReturnType<typeof createClient>;
-
-export function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
 
 /**
  * Whether a request to the loopback would go through, ask, or be refused.

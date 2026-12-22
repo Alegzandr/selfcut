@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { acceptLoopback, catchLinks, FakeCompanion, STATUS } from './fakeCompanion';
+import { acceptLoopback, catchLinks, FakeCompanion, Impostor, STATUS } from './fakeCompanion';
 import { expect, test } from './test';
 
 /**
@@ -18,11 +18,13 @@ const FIXTURE_MP4 = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fix
 let companion: FakeCompanion;
 let loopback: string[];
 let links: string[];
+let codes: string[];
 
 test.beforeEach(async ({ page }) => {
   companion = new FakeCompanion();
   loopback = [];
   links = [];
+  codes = [];
   page.on('request', (request) => {
     if (/^(http|ws):\/\/127\.0\.0\.1:478\d\d\//.test(request.url())) loopback.push(request.url());
   });
@@ -30,7 +32,10 @@ test.beforeEach(async ({ page }) => {
     links.push(url.href.split('?')[0]!);
     // What the app behind the link does: start if needed, and note the code.
     const code = url.searchParams.get('code');
-    if (code) companion.codes.add(code);
+    if (code) {
+      codes.push(code);
+      companion.codes.add(code);
+    }
     await companion.start().catch(() => {});
   });
 });
@@ -138,6 +143,39 @@ test('a refused permission is said, and nothing is attempted', async ({ page }) 
   await expect(panel(page).getByText('The browser is blocking the Companion')).toBeVisible();
   expect(loopback).toEqual([]);
   expect(links).toEqual([]);
+});
+
+test('another program on the first port learns nothing, and is in nobody’s way', async ({ page }) => {
+  const impostor = new Impostor();
+  await impostor.start();
+  try {
+    await openEditor(page);
+    await connect(page);
+    await page.keyboard.press('Escape');
+    const beforeReload = impostor.heard.length;
+    expect(beforeReload).toBeGreaterThan(0);
+    await page.reload();
+    await expect(indicator(page)).toHaveAccessibleName('Companion connected');
+    expect(impostor.heard.length).toBeGreaterThan(beforeReload);
+    // Two page loads, one id each.
+    expect(companion.pages.size).toBe(2);
+
+    // The real one leaves, and only the other is there to answer for a while.
+    await companion.stop();
+    await expect(indicator(page)).toHaveAccessibleName('Companion connection lost');
+    await page.waitForTimeout(3_500);
+    await companion.start();
+    await expect(indicator(page)).toHaveAccessibleName('Companion connected', { timeout: 30_000 });
+    expect(links).toEqual(['selfcut://pair']);
+
+    const secrets = [...codes, ...companion.tokens];
+    expect(secrets).toHaveLength(2);
+    const heard = impostor.heard.join('\n');
+    for (const secret of secrets) expect(heard).not.toContain(secret);
+    expect(heard).not.toMatch(/authorization|ticket|\/v1\/(status|session|ws)/i);
+  } finally {
+    await impostor.stop();
+  }
 });
 
 test('losing the Companion costs the session nothing', async ({ page }) => {

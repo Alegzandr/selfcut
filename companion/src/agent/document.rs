@@ -2,10 +2,12 @@
 //! whose sources it names, and whether two of them hold the same edit. Reading
 //! and writing the format itself is the engine's job.
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{ApiError, Result};
@@ -13,6 +15,14 @@ use crate::util::{Hash, hex, now_ms, private_dir, sha256, sibling};
 
 pub const EXTENSION: &str = "selfcut";
 const FORMAT: &str = "selfcut-project";
+
+/// Far above any project, which names its footage and does not hold it. The
+/// editor could not hand back more than this in one message either.
+const MAX_BYTES: u64 = 48 * 1024 * 1024;
+
+/// Fields of an asset that are only there when they say something, so that a
+/// file read again may do without. The others never go away by themselves.
+const OPTIONAL: &[&str] = &["width", "height", "fps", "subtitleTracks"];
 
 #[derive(Deserialize)]
 struct Document {
@@ -66,6 +76,82 @@ pub fn outline(text: &str) -> Result<Outline> {
         aspect_ratio: document.project.aspect_ratio,
         sources: document.assets.into_iter().map(|asset| (asset.id, asset.source)).collect(),
     })
+}
+
+/// The text of a project file. Its size is checked first: an agent may name any
+/// file, and this one goes to memory whole.
+pub fn read(path: &Path) -> Result<String> {
+    let failed = |err: std::io::Error| {
+        ApiError::not_found(format!("{} could not be read: {err}.", path.display()))
+    };
+    // Looked at before it is opened, which a pipe would never come back from.
+    let meta = std::fs::metadata(path).map_err(failed)?;
+    if !meta.is_file() {
+        return Err(ApiError::not_found(format!("{} is not a file.", path.display())));
+    }
+    let mut text = String::new();
+    if meta.len() <= MAX_BYTES {
+        let file = std::fs::File::open(path).map_err(failed)?;
+        file.take(MAX_BYTES + 1).read_to_string(&mut text).map_err(failed)?;
+    }
+    if meta.len().max(text.len() as u64) > MAX_BYTES {
+        return Err(ApiError::new(
+            "project_too_large",
+            format!(
+                "{} is {} MB. A SelfCut project is at most {}, so this is not one, or it is \
+                 damaged.",
+                path.display(),
+                meta.len() / (1024 * 1024),
+                MAX_BYTES / (1024 * 1024),
+            ),
+        )
+        .status(413));
+    }
+    Ok(text)
+}
+
+/// What `file` holds that `held`, the same project as the editor gives it back,
+/// does not. The hosted editor may be newer than the one inside the Companion,
+/// which drops what it does not know around the timeline and would then save the
+/// project without it. The timeline itself is kept as it is, unknown parts too.
+pub fn dropped(file: &str, held: &str) -> Vec<String> {
+    let parse = |text| serde_json::from_str::<Map<String, Value>>(text).unwrap_or_default();
+    let (file, held) = (parse(file), parse(held));
+    let mut lost = Vec::new();
+    missing(&file, &held, "", &mut lost);
+    let assets = |document: &Map<String, Value>| {
+        let assets = document.get("assets").and_then(Value::as_array).cloned().unwrap_or_default();
+        assets.into_iter().filter_map(|asset| match asset {
+            Value::Object(asset) => Some((asset.get("id")?.as_str()?.to_owned(), asset)),
+            _ => None,
+        })
+    };
+    let held: HashMap<_, _> = assets(&held).collect();
+    for (id, asset) in assets(&file) {
+        let Some(held) = held.get(&id) else {
+            lost.push(format!("asset {id}"));
+            continue;
+        };
+        missing(&asset, held, "assets.", &mut lost);
+        if let (Some(Value::Object(source)), Some(Value::Object(held))) =
+            (asset.get("source"), held.get("source"))
+        {
+            missing(source, held, "assets.source.", &mut lost);
+        }
+    }
+    lost.sort();
+    lost.dedup();
+    lost
+}
+
+fn missing(
+    file: &Map<String, Value>,
+    held: &Map<String, Value>,
+    prefix: &str,
+    lost: &mut Vec<String>,
+) {
+    let gone = |key: &&String| !held.contains_key(*key) && !OPTIONAL.contains(&key.as_str());
+    lost.extend(file.keys().filter(gone).map(|key| format!("{prefix}{key}")));
 }
 
 /// Identity of the edit a document holds. Every serialization stamps `savedAt`
@@ -225,5 +311,33 @@ mod tests {
         let outline = outline(text).unwrap();
         assert_eq!((outline.id.as_str(), outline.aspect_ratio.as_str()), ("p", "9:16"));
         assert_eq!(outline.sources[0].1.name, "clip.mp4");
+    }
+
+    #[test]
+    fn a_file_too_large_to_be_a_project_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.selfcut");
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(read(&path).unwrap(), "{}");
+        std::fs::File::create(&path).unwrap().set_len(3 << 30).unwrap();
+        let refused = read(&path).unwrap_err();
+        assert_eq!(refused.code, "project_too_large");
+        assert!(refused.message.contains("3072 MB"), "{}", refused.message);
+        assert_eq!(read(&dir.path().join("b.selfcut")).unwrap_err().code, "not_found");
+        assert_eq!(read(dir.path()).unwrap_err().code, "not_found");
+    }
+
+    #[test]
+    fn what_an_older_editor_drops_is_noticed() {
+        let known = r#"{"format":"selfcut-project","project":{},"assets":[
+            {"id":"a","kind":"video","source":{"name":"a.mp4"}}]}"#;
+        assert!(dropped(known, known).is_empty());
+        let file = r#"{"format":"selfcut-project","notes":1,"project":{"new":1},"assets":[
+            {"id":"a","kind":"video","fps":30,"proxy":"x","source":{"name":"a.mp4","hash":"h"}},
+            {"id":"b","kind":"hologram"}]}"#;
+        assert_eq!(
+            dropped(file, known),
+            ["asset b", "assets.proxy", "assets.source.hash", "notes"]
+        );
     }
 }

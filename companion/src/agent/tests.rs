@@ -29,6 +29,8 @@ struct Editor {
     loads: AtomicUsize,
     /// Lets a render end.
     finish: Notify,
+    /// Knows nothing of these fields, and gives a project back without them.
+    unknown: Mutex<Vec<&'static str>>,
 }
 
 impl Editor {
@@ -58,6 +60,14 @@ impl Editor {
                     None => document(params["name"].as_str().unwrap(), &params["aspectRatio"]),
                 };
                 self.change(|current| *current = document);
+                for unknown in &*lock(&self.unknown) {
+                    self.change(|document| {
+                        document.as_object_mut().unwrap().remove(*unknown);
+                        for asset in document["assets"].as_array_mut().unwrap() {
+                            asset.as_object_mut().unwrap().remove(*unknown);
+                        }
+                    });
+                }
                 done(Value::Null, false)
             }
             "project.serialize" => {
@@ -222,8 +232,20 @@ impl Rig {
     }
 
     async fn ask_as(&self, agent: &str, tool: &str, arguments: Value) -> Answer {
+        self.ask_within(None, agent, tool, arguments).await
+    }
+
+    /// As an agent whose MCP server was started with `--root`.
+    async fn ask_within(
+        &self,
+        root: Option<&Path>,
+        agent: &str,
+        tool: &str,
+        arguments: Value,
+    ) -> Answer {
         let client = AgentInfo { id: agent.into(), name: "Test".into() };
-        let request = AgentCall { tool: tool.into(), arguments, client };
+        let roots = root.map(|root| vec![root.to_owned()]);
+        let request = AgentCall { tool: tool.into(), arguments, client, roots };
         let (out, mut events) = mpsc::unbounded_channel();
         call(self.app.clone(), request, out).await;
         let mut progress = Vec::new();
@@ -515,7 +537,8 @@ async fn several_tabs_are_told_apart_by_their_project() {
 #[tokio::test]
 async fn the_user_decides_what_agents_do_with_their_tab() {
     let rig = Rig::new();
-    let (page, editor) = rig.tab("private");
+    // Not a word that could be part of a path: macOS has /private.
+    let (page, editor) = rig.tab("unshown");
     let set = |access| rig.app.hub.receive(page, FromPage::Event(PageEvent::Access { access }));
     set(Access::View);
     rig.ask("get_project", json!({})).await.ok();
@@ -527,7 +550,7 @@ async fn the_user_decides_what_agents_do_with_their_tab() {
     assert_eq!(rig.ask("get_project", json!({})).await.code(), "access_off");
     assert_eq!(rig.ask("get_project", json!({ "project": "live" })).await.code(), "access_off");
     for tool in ["list_projects", "companion_status"] {
-        assert!(!rig.ask(tool, json!({})).await.text.contains("private"), "{tool}");
+        assert!(!rig.ask(tool, json!({})).await.text.contains("unshown"), "{tool}");
     }
     assert!(Editor::edits(&lock(&editor.document)).is_empty());
 }
@@ -817,10 +840,243 @@ async fn bad_calls_and_images() {
     assert_eq!(native.code(), "format_unavailable");
 
     let client = AgentInfo { id: "a".into(), name: "Test".into() };
-    let request = AgentCall { tool: "preview_frames".into(), arguments: Value::Null, client };
+    let request =
+        AgentCall { tool: "preview_frames".into(), arguments: Value::Null, client, roots: None };
     let (out, mut events) = mpsc::unbounded_channel();
     call(rig.app.clone(), request, out).await;
     let AgentEvent::Result { content, .. } = events.recv().await.unwrap() else { panic!() };
     assert_eq!(content[1], json!({ "type": "text", "text": "0 ms" }));
     assert_eq!(content[2], json!({ "type": "image", "data": "AAAA", "mimeType": "image/jpeg" }));
+}
+
+#[tokio::test]
+async fn footage_is_never_replaced_whatever_was_passed() {
+    let rig = Rig::new();
+    let dir = rig.dir.path().to_owned();
+    let at = |name: &str| dir.join(name);
+    std::fs::write(at("a.mp4"), "footage").unwrap();
+    std::fs::hard_link(at("a.mp4"), at("other name.mp4")).unwrap();
+    std::fs::hard_link(at("a.mp4"), at("a.selfcut")).unwrap();
+    rig.create("film").await;
+    rig.ask("import_media", json!({ "paths": [at("a.mp4")] })).await.ok();
+    let refused = async |rig: &Rig, tool: &str, name: &str| {
+        let arguments = match tool {
+            "create_project" => json!({ "name": "x", "path": at(name) }),
+            _ => json!({ "path": at(name), "overwrite": true }),
+        };
+        let answer = rig.ask(tool, arguments).await;
+        assert!(answer.text.contains("another path"), "{}", answer.text);
+        assert_eq!(answer.code(), "is_a_source", "{tool} {name}");
+        assert_eq!(std::fs::read_to_string(at("a.mp4")).unwrap(), "footage");
+        assert!(rig.ask("list_jobs", json!({})).await.ok()["jobs"][0].is_null());
+    };
+    refused(&rig, "render_project", "a.mp4").await;
+    refused(&rig, "render_project", "other name.mp4").await;
+    refused(&rig, "save_project_as", "a.selfcut").await;
+    refused(&rig, "create_project", "a.selfcut").await;
+    // Not told to pass `overwrite` either, which would only lead to the above.
+    let plain = rig.ask("render_project", json!({ "path": at("a.mp4") })).await;
+    assert_eq!(plain.code(), "is_a_source");
+
+    // Remembered by the next run, with no project open that uses it.
+    rig.ask("close_project", json!({})).await.ok();
+    let rig = Rig { app: testing::app(&dir), ..rig };
+    let (_, tab) = rig.tab("holiday");
+    let render = async |name: &str| {
+        let arguments = json!({ "path": at(name), "overwrite": true, "wait_seconds": 0 });
+        rig.ask("render_project", arguments).await
+    };
+    assert_eq!(render("a.mp4").await.code(), "is_a_source");
+
+    // A file dropped on the user's tab, of which nobody told us the path.
+    std::fs::write(at("Dropped.mp4"), "rushes").unwrap();
+    let source = json!({ "name": "dropped.mp4", "size": 6, "lastModified": 1 });
+    tab.change(|document| document["assets"] = json!([{ "id": "d", "source": source }]));
+    assert_eq!(render("Dropped.mp4").await.code(), "is_a_source");
+}
+
+#[tokio::test]
+async fn a_file_about_to_be_replaced_is_not_taken_as_footage() {
+    let rig = Rig::new();
+    let path = rig.dir.path().join("out.mp4");
+    std::fs::write(&path, "last week's render").unwrap();
+    rig.create("film").await;
+    let render = json!({ "path": path, "overwrite": true, "wait_seconds": 0 });
+    let job = rig.ask("render_project", render).await.ok();
+    let import = json!({ "paths": [path] });
+    let early = rig.ask("import_media", import.clone()).await;
+    assert!(early.text.contains("render"), "{}", early.text);
+    assert_eq!(early.code(), "cannot_import");
+    rig.ask("cancel_job", json!({ "job_id": job["job_id"] })).await.ok();
+    rig.ask("import_media", import).await.ok();
+}
+
+#[tokio::test]
+async fn an_agent_with_its_own_folders_reaches_nothing_else() {
+    let rig = Rig::new();
+    let dir = canonical(rig.dir.path()).unwrap();
+    let (inside, outside) = (dir.join("in"), dir.join("out"));
+    for folder in [&inside, &outside] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let footage = outside.join("a.mp4");
+    std::fs::write(&footage, "footage").unwrap();
+    let film = rig.create("film").await;
+    rig.ask("import_media", json!({ "paths": [footage] })).await.ok();
+    let shared = inside.join("shared.selfcut");
+    rig.ask("save_project_as", json!({ "path": shared })).await.ok();
+
+    let ask = async |tool: &str, arguments: Value| {
+        rig.ask_within(Some(&inside), "b", tool, arguments).await
+    };
+    let status = ask("companion_status", json!({})).await.ok();
+    assert_eq!(status["allowed_folders"], json!([inside]));
+    assert_eq!(status["folders"]["projects"], json!(inside.join("SelfCut").join("Projects")));
+    assert_eq!(status["open_projects"], json!([]));
+    let unknown = ask("get_project", json!({ "project": "film" })).await;
+    assert!(unknown.text.contains("Open from disk: none"), "{}", unknown.text);
+    assert_eq!(unknown.code(), "not_found");
+    assert_eq!(ask("get_project", json!({ "project": "id-film" })).await.code(), "not_found");
+    for (tool, arguments) in [
+        ("open_project", json!({ "path": film })),
+        ("list_media", json!({ "directory": outside })),
+        ("create_project", json!({ "name": "x", "path": outside.join("x.selfcut") })),
+    ] {
+        assert_eq!(ask(tool, arguments).await.code(), "path_not_allowed", "{tool}");
+    }
+
+    // The footage of a project it may open is not found where it may not look,
+    // and what someone else had loaded is not shown to it either.
+    let opened = rig.ask("open_project", json!({ "path": shared })).await.ok();
+    assert_eq!(opened["missing_media"], json!([]));
+    let loads = rig.engine.loads.load(Ordering::SeqCst);
+    let opened = ask("open_project", json!({ "path": shared })).await.ok();
+    assert_eq!(opened["missing_media"][0]["name"], "a.mp4");
+    assert_eq!(rig.engine.loads.load(Ordering::SeqCst), loads + 1);
+    let relink = ask("relink_media", json!({ "asset_id": "asset-0", "path": footage })).await;
+    assert_eq!(relink.code(), "path_not_allowed");
+    let import = ask("import_media", json!({ "paths": [footage] })).await;
+    assert_eq!(import.code(), "cannot_import");
+    let render = ask("render_project", json!({ "path": outside.join("b.mp4") })).await;
+    assert_eq!(render.code(), "path_not_allowed");
+    let made = ask("create_project", json!({ "name": "mine" })).await.ok();
+    assert!(Path::new(made["path"].as_str().unwrap()).starts_with(&inside));
+
+    // Nor does it learn of a render that goes elsewhere, or get to stop it.
+    let arguments = json!({ "project": "film", "wait_seconds": 0 });
+    let job = rig.ask("render_project", arguments).await.ok()["job_id"].take();
+    assert_eq!(ask("list_jobs", json!({})).await.ok()["jobs"], json!([]));
+    assert_eq!(ask("cancel_job", json!({ "job_id": job })).await.code(), "not_found");
+    let busy = ask("get_project", json!({ "project": "mine" })).await;
+    assert!(!busy.text.contains(job.as_str().unwrap()), "{}", busy.text);
+    assert_eq!(busy.code(), "render_running");
+}
+
+#[tokio::test]
+async fn folders_of_an_agent_may_lie_outside_those_of_the_companion() {
+    let rig = Rig::new();
+    let drive = tempfile::tempdir().unwrap();
+    let drive = canonical(drive.path()).unwrap();
+    std::fs::write(drive.join("a.mp4"), "footage").unwrap();
+    let ask = async |tool: &str, arguments: Value| {
+        rig.ask_within(Some(&drive), "b", tool, arguments).await
+    };
+    let made = ask("create_project", json!({ "name": "film" })).await.ok();
+    let path = PathBuf::from(made["path"].as_str().unwrap());
+    assert!(path.starts_with(&drive));
+    ask("import_media", json!({ "paths": [drive.join("a.mp4")] })).await.ok();
+    ask("edit_timeline", json!({ "text": "one" })).await.ok();
+    // Someone else's project takes the engine, and the way back works.
+    rig.create("other").await;
+    ask("edit_timeline", json!({ "text": "two" })).await.ok();
+    assert_eq!(edits_in(&path), ["one", "two"]);
+    assert_eq!(rig.ask("get_project", json!({ "project": "film" })).await.code(), "not_found");
+
+    let gone = drive.join("gone");
+    let nowhere = rig.ask_within(Some(&gone), "c", "companion_status", json!({})).await;
+    assert!(nowhere.text.contains("--root"), "{}", nowhere.text);
+    assert_eq!(nowhere.code(), "path_not_allowed");
+}
+
+#[tokio::test]
+async fn a_huge_file_is_no_project_and_is_not_read() {
+    let rig = Rig::new();
+    let path = rig.dir.path().join("big.selfcut");
+    std::fs::File::create(&path).unwrap().set_len(200 << 20).unwrap();
+    let refused = rig.ask("open_project", json!({ "path": path })).await;
+    assert!(refused.text.contains("200 MB"), "{}", refused.text);
+    assert_eq!(refused.code(), "project_too_large");
+    // One that takes the place of a project is someone else's file.
+    let path = rig.create("film").await;
+    rig.edit("one").await.ok();
+    std::fs::File::create(&path).unwrap().set_len(200 << 20).unwrap();
+    assert_eq!(rig.edit("two").await.code(), "project_conflict");
+    assert_eq!(path.metadata().unwrap().len(), 200 << 20);
+    assert_eq!(edits_in(&path.with_file_name("film (agent version).selfcut")), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn thousands_of_lost_sources_neither_take_long_nor_hold_the_others_up() {
+    let rig = Rig::new();
+    let folder = rig.dir.path().join("many");
+    for n in 0..300 {
+        std::fs::create_dir_all(folder.join(format!("day {n}"))).unwrap();
+    }
+    std::fs::write(folder.join("day 299/4999.mp4"), "here").unwrap();
+    let mut project = document("many", &json!("16:9"));
+    let asset = |n: usize| {
+        let source = json!({ "name": format!("{n}.mp4"), "size": 4, "lastModified": 1 });
+        json!({ "id": n.to_string(), "source": source })
+    };
+    project["assets"] = (0..5_000).map(asset).collect();
+    let path = folder.join("many.selfcut");
+    std::fs::write(&path, project.to_string()).unwrap();
+    // This runtime has one thread: what blocks it stops the clock too.
+    let slowest = Arc::new(Mutex::new(Duration::ZERO));
+    let clock = tokio::spawn({
+        let slowest = slowest.clone();
+        async move {
+            loop {
+                let before = std::time::Instant::now();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let mut slowest = lock(&slowest);
+                *slowest = before.elapsed().max(*slowest);
+            }
+        }
+    });
+    let start = std::time::Instant::now();
+    let opened = rig.ask("open_project", json!({ "path": path })).await.ok();
+    clock.abort();
+    assert_eq!(opened["missing_media"].as_array().unwrap().len(), 4_999);
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    assert!(*lock(&slowest) < Duration::from_secs(1), "{:?}", lock(&slowest));
+}
+
+#[tokio::test]
+async fn a_project_of_a_newer_editor_is_not_saved_without_its_novelties() {
+    let rig = Rig::new();
+    let path = rig.dir.path().join("new.selfcut");
+    let mut project = document("new", &json!("16:9"));
+    project["review"] = json!({ "by": "someone" });
+    let source = json!({ "name": "a.mp4", "size": 1, "lastModified": 1 });
+    project["assets"] = json!([{ "id": "a", "proxy": "b.mp4", "source": source }]);
+    std::fs::write(&path, project.to_string()).unwrap();
+    lock(&rig.engine.unknown).extend(["review", "proxy"]);
+    rig.ask("open_project", json!({ "path": path })).await.ok();
+    rig.ask("get_project", json!({})).await.ok();
+    for _ in 0..2 {
+        let refused = rig.edit("one").await;
+        assert!(refused.text.contains("assets.proxy, review"), "{}", refused.text);
+        assert_eq!(refused.code(), "project_newer");
+    }
+    // Neither by the refusal nor by moving on to another project.
+    rig.create("other").await;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), project.to_string());
+    // The way out it was told of.
+    let copy = rig.dir.path().join("copy.selfcut");
+    let arguments = json!({ "path": copy, "project": "new" });
+    rig.ask("save_project_as", arguments).await.ok();
+    rig.ask("open_project", json!({ "path": copy })).await.ok();
+    rig.edit("one").await.ok();
+    assert_eq!(edits_in(&copy), ["one"]);
 }

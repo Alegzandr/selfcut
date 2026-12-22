@@ -363,3 +363,157 @@ async fn without_ffmpeg_everything_else_goes_on() {
     let answer = it.page_send(&page, "POST", "/v1/convert", &[], "x").await;
     assert_eq!(answer.code(), "ffmpeg_missing");
 }
+
+/// Every kind of file the editor and the agents take, with the encoders that
+/// make a small one of it.
+const KINDS: &[(&str, &str)] = &[
+    ("mp4 m4v mov mkv ts mts m2ts", "-c:v mpeg4 -c:a aac"),
+    ("3gp 3g2", "-c:v mpeg4 -c:a aac"),
+    ("webm", "-c:v libvpx -c:a libopus"),
+    ("avi", "-c:v mpeg4 -c:a mp2"),
+    ("wmv asf", "-c:v wmv2 -c:a wmav2"),
+    ("mpg mpeg vob", "-c:v mpeg2video -c:a mp2"),
+    ("flv", "-c:v flv -c:a aac"),
+    ("mxf", "-c:v mpeg2video -c:a pcm_s16le"),
+    ("ogv", "-c:v libtheora -c:a libvorbis"),
+    ("mp3 wav m4a flac ogg oga aac adts", "-vn"),
+    ("opus mka weba", "-vn -c:a libopus"),
+    ("png jpg jpeg bmp webp gif", "-an -frames:v 1"),
+];
+
+#[tokio::test]
+async fn every_kind_of_file_we_take_converts() {
+    let it = companion().await;
+    let page = it.paired().await;
+    for (kinds, how) in KINDS {
+        for kind in kinds.split(' ') {
+            let path = it.path(&format!("a.{kind}"));
+            let mut args = "-f lavfi -i testsrc=s=320x240:r=25:d=1 -f lavfi -i sine=r=48000:d=1"
+                .split(' ')
+                .chain(how.split(' '))
+                .collect::<Vec<_>>();
+            match kind {
+                "adts" => args.extend(["-f", "adts"]),
+                "weba" => args.extend(["-f", "webm"]),
+                _ => {}
+            }
+            ffmpeg(&args, &path);
+            let item = it.app.media.register(&path).unwrap();
+            let url = format!("/v1/media/{}/convert", item.media_id);
+            let answer = it.page_send(&page, "POST", &url, &[], "").await;
+            let id = answer.json()["id"].as_str().unwrap().to_owned();
+            let status = convert(&it, &page, &id).await;
+            assert_eq!(status["state"], "done", "{kind}: {status}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_dressed_as_a_film_reads_no_other_file() {
+    let it = companion().await;
+    let page = it.paired().await;
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().join("secret.mp4");
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=s=320x240:d=2", "-c:v", "libx264"], &secret);
+    let segment = outside.path().join("secret.ts");
+    ffmpeg(&["-i", secret.to_str().unwrap(), "-c", "copy"], &segment);
+    let (secret, segment) = (secret.display(), segment.display());
+    let dash = format!(
+        r#"<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S"
+ minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period duration="PT2S">
+<AdaptationSet mimeType="video/mp4" contentType="video"><Representation id="0" bandwidth="100000"
+ width="320" height="240" codecs="avc1.64000d"><BaseURL>file:{secret}</BaseURL></Representation>
+</AdaptationSet></Period></MPD>"#
+    );
+    let hls =
+        format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nfile:{segment}\n#EXT-X-ENDLIST\n");
+    // Next to it, which is as far as ffmpeg lets such a list go by itself.
+    ffmpeg(&["-i", &secret.to_string(), "-c", "copy"], &it.path("next.mp4"));
+    let concat = "ffconcat version 1.0\nfile next.mp4\n".to_owned();
+    for (name, content) in [("dash", dash), ("hls", hls), ("concat", concat)] {
+        let path = it.path(&format!("{name}.avi"));
+        std::fs::write(&path, content).unwrap();
+        let item = it.app.media.register(&path).unwrap();
+        let url = format!("/v1/media/{}/convert", item.media_id);
+        let answer = it.page_send(&page, "POST", &url, &[], "").await;
+        let id = answer.json()["id"].as_str().unwrap().to_owned();
+        assert_eq!(convert(&it, &page, &id).await["state"], "failed", "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_conversion_that_gets_nowhere_is_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let real = std::env::var("SELFCUT_FFMPEG").unwrap_or("ffmpeg".into());
+    let it = companion_with(|config| {
+        // An ffmpeg that hangs on what is called a conversion, and only then.
+        let fake = config.state_dir.with_file_name("ffmpeg");
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *-progress*converted.mp4) exec sleep 1000;; esac\nexec {real} \"$@\"\n"
+        );
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, PermissionsExt::from_mode(0o755)).unwrap();
+        config.ffmpeg = Some(fake);
+        config.convert_stall = Duration::from_millis(500);
+    })
+    .await;
+    let page = it.paired().await;
+    let source = it.path("a.avi");
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc=s=320x240:d=1", "-c:v", "mpeg4"], &source);
+    let item = it.app.media.register(&source).unwrap();
+    let url = format!("/v1/media/{}/convert", item.media_id);
+    let answer = it.page_send(&page, "POST", &url, &[], "").await;
+    let status = convert(&it, &page, answer.json()["id"].as_str().unwrap()).await;
+    assert_eq!(status["state"], "failed");
+    assert!(status["error"].as_str().unwrap().contains("no longer getting"), "{status}");
+    eventually("the next one gets its turn", || !it.app.activity.is_busy()).await;
+}
+
+#[tokio::test]
+async fn a_closed_tab_takes_its_own_exports_with_it() {
+    let it = companion().await;
+    let page = it.paired().await;
+    let start = async |tab: &str| {
+        let mut request = Encode::request("prores422hq", 100);
+        request["name"] = json!(tab);
+        let named = [("x-session", tab)];
+        let answer = it.page_send(&page, "POST", "/v1/encode", &named, request.to_string()).await;
+        assert_eq!(answer.status, 200, "{:?}", answer.body);
+        answer.json()["id"].as_str().unwrap().to_owned()
+    };
+    let closing = it.session_of(&page, "closing").await;
+    let staying = it.session_of(&page, "staying").await;
+    let (closed, stays) = (start("closing").await, start("staying").await);
+    drop(closing);
+    // Not at once: a connection that broke is given time to come back.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let next = |id: &str| format!("/v1/encode/{id}/frames?index=0");
+    let frame = || frames(1, [0; 4]);
+    assert_eq!(it.page_send(&page, "POST", &next(&closed), &[], frame()).await.status, 204);
+    let folder = it.path("SelfCut/Renders");
+    eventually("the export of the closed tab ends", || files(&folder).len() == 1).await;
+    assert_eq!(it.page_send(&page, "POST", &next(&closed), &[], frame()).await.status, 404);
+    assert_eq!(it.page_send(&page, "POST", &next(&stays), &[], frame()).await.status, 204);
+
+    // Back under the same name in time, it finds its export again.
+    drop(staying);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let _back = it.session_of(&page, "staying").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(files(&folder).len(), 1);
+
+    // Under the same name in another browser, it is not its export.
+    let other = it.paired().await;
+    let named = [("x-session", "staying")];
+    let theirs = it.page_send(&other, "POST", &next(&stays), &named, frame()).await;
+    assert_eq!(theirs.status, 404);
+    let url = format!("/v1/encode/{stays}");
+    assert_eq!(it.page_send(&other, "DELETE", &url, &named, "").await.status, 204);
+    drop(it.session_of(&other, "staying").await);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(files(&folder).len(), 1);
+    let wrong = it.page_send(&page, "POST", "/v1/session", &[("x-session", "a b")], "").await;
+    assert_eq!(wrong.code(), "invalid_request");
+}

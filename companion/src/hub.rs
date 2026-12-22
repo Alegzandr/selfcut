@@ -339,10 +339,6 @@ impl Hub {
             self.remove(page);
         }
     }
-
-    pub fn has_credential(&self, credential: CredentialId) -> bool {
-        self.state().pages.values().any(|page| page.credential == credential)
-    }
 }
 
 /// Withdraws a request nobody waits for any more.

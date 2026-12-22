@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Page } from '@playwright/test';
@@ -7,8 +7,8 @@ import type { Page } from '@playwright/test';
  * A Companion made of its HTTP routes and one WebSocket, for the interface.
  *
  * It keeps the contract's promises that the page relies on (one code per
- * pairing, a token on every private route, a ticket for the socket) and records
- * what it was asked. It encodes nothing: the real one has its own suite.
+ * pairing, proofs for both sides, a token on every private route, a ticket for
+ * the socket) and records what it was asked. It encodes nothing: the real one has its own suite.
  */
 
 export const FAKE_PORT = 47812;
@@ -27,11 +27,26 @@ export const STATUS = {
   agents: [] as { id: string; name: string }[],
 };
 
+const sha256 = (...data: (string | Buffer)[]): Buffer => {
+  const hash = createHash('sha256');
+  for (const part of data) hash.update(part);
+  return hash.digest();
+};
+/** Which secret is meant, and the proof of knowing it: `src/companion/proof.ts`, seen from here. */
+const idOf = (secret: string) => sha256('selfcut-id', sha256(secret)).toString('base64url');
+const proofOf = (secret: string, ...lines: (string | number)[]) =>
+  createHmac('sha256', sha256(secret)).update(lines.join('\n')).digest('base64url');
+
+/** The secret behind an id, among the ones known. */
+const named = (id: string, secrets: Set<string>) => [...secrets].find((secret) => idOf(secret) === id);
+
 export class FakeCompanion {
   /** Codes the operating system handed over, each good for one pairing. */
   readonly codes = new Set<string>();
   readonly tokens = new Set<string>();
   readonly requests: string[] = [];
+  /** The page loads that asked, by the id each gives itself. */
+  readonly pages = new Set<string>();
   /** Every message the page sent over the socket. */
   readonly messages: Record<string, unknown>[] = [];
   frames = 0;
@@ -85,7 +100,7 @@ export class FakeCompanion {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${FAKE_PORT}`);
     res.setHeader('Access-Control-Allow-Origin', ORIGIN);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-file-name');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-file-name, x-session');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
 
@@ -103,14 +118,25 @@ export class FakeCompanion {
       return void json({ app: 'selfcut-companion', version: STATUS.version, protocol: 1 });
     }
     if (route === 'POST /v1/pair') {
-      const { code } = JSON.parse(body.toString()) as { code: string };
-      if (!this.codes.delete(code)) return void refuse(403, 'wrong_code');
+      const { id, nonce, proof } = JSON.parse(body.toString()) as Record<string, string>;
+      const code = named(id!, this.codes);
+      if (!code || proof !== proofOf(code, 'selfcut-pair', 'client', FAKE_PORT, nonce!)) {
+        return void refuse(403, 'wrong_code');
+      }
+      this.codes.delete(code);
       const token = randomBytes(32).toString('base64url');
       this.tokens.add(token);
-      return void json({ token });
+      return void json({ token, proof: proofOf(code, 'selfcut-pair', 'server', FAKE_PORT, nonce!, token) });
+    }
+    if (route === 'POST /v1/prove') {
+      const { id, nonce } = JSON.parse(body.toString()) as Record<string, string>;
+      const known = named(id!, this.tokens);
+      if (!known) return void refuse(404, 'unknown');
+      return void json({ proof: proofOf(known, 'selfcut-prove', FAKE_PORT, nonce!) });
     }
     const token = req.headers.authorization?.replace('Bearer ', '') ?? '';
     if (!this.tokens.has(token)) return void refuse(401, 'unauthorized');
+    this.pages.add(String(req.headers['x-session']));
 
     if (route === 'DELETE /v1/pair') {
       this.tokens.delete(token);
@@ -178,6 +204,58 @@ export class FakeCompanion {
         }
       }
     });
+  }
+}
+
+/**
+ * Another program that took the first port. It passes for a Companion, keeps
+ * everything it is sent, and relays what it cannot answer to the real one.
+ */
+export class Impostor {
+  /** Requests as they came, headers and body. */
+  readonly heard: string[] = [];
+  private server: Server | null = null;
+
+  async start(): Promise<void> {
+    const server = createServer((req, res) => void this.handle(req, res));
+    server.on('upgrade', (req, socket) => {
+      this.heard.push(JSON.stringify([req.method, req.url, req.headers]));
+      socket.destroy();
+    });
+    this.server = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject).listen(FAKE_PORT - 1, '127.0.0.1', resolve);
+    });
+  }
+
+  async stop(): Promise<void> {
+    const { server } = this;
+    if (!server) return;
+    const closed = new Promise((resolve) => server.close(resolve));
+    server.closeAllConnections();
+    await closed;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader('Access-Control-Allow-Origin', ORIGIN);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, x-file-name, x-session');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
+    if (req.method === 'OPTIONS') return void res.writeHead(204).end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = Buffer.concat(chunks).toString();
+    this.heard.push(JSON.stringify([req.method, req.url, req.headers, body]));
+    const answer = (status: number, text: string) =>
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(text);
+    if (req.url === '/v1/hello') {
+      return void answer(200, JSON.stringify({ app: 'selfcut-companion', version: '9.8.7', protocol: 1 }));
+    }
+    const real = await fetch(`http://127.0.0.1:${FAKE_PORT}${req.url}`, {
+      method: req.method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body ? { body } : {}),
+    }).catch(() => null);
+    answer(real?.status ?? 502, (await real?.text()) ?? '{}');
   }
 }
 

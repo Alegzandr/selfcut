@@ -10,7 +10,7 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 
-use super::{copy_executable, sibling, swap};
+use super::{copy_executable, sibling};
 use crate::config::VERSION;
 use crate::platform::{no_console, spawn_detached, wide};
 
@@ -28,6 +28,11 @@ fn folder(home: &Path) -> PathBuf {
 
 pub fn executable(home: &Path) -> PathBuf {
     folder(home).join(EXE)
+}
+
+/// What `put` replaces.
+pub fn target(home: &Path) -> PathBuf {
+    executable(home)
 }
 
 pub fn start(exe: &Path, args: &[OsString]) -> io::Result<()> {
@@ -48,13 +53,46 @@ pub fn put(new: &Path, home: &Path) -> io::Result<()> {
     set_text(UNINSTALL, "DisplayVersion", &version)
 }
 
+/// Windows lets nobody replace a program that runs, unless the file also goes
+/// by another name. So it gets one first, and the new one takes its place in a
+/// single step.
+fn swap(new: &Path, exe: &Path) -> io::Result<()> {
+    if !exe.exists() {
+        return std::fs::rename(new, exe);
+    }
+    let old = sibling(exe, "old.exe");
+    std::fs::hard_link(exe, &old).or_else(|_| copy_executable(exe, &old))?;
+    let mut swapped = std::fs::rename(new, exe);
+    if swapped.is_err() {
+        // Older systems and other file systems take two steps. Should the
+        // machine be turned off between them, links start the old one by its
+        // other name, and it puts itself back (`repair`).
+        let aside = sibling(exe, "old");
+        swapped = links_start(&old).and_then(|()| std::fs::rename(exe, &aside)).and_then(|()| {
+            std::fs::rename(new, exe).inspect_err(|_| {
+                let _ = std::fs::rename(&aside, exe);
+            })
+        });
+        let _ = links_start(exe);
+        let _ = std::fs::remove_file(&aside);
+    }
+    // While it runs it stays, until the next start of the new one.
+    let _ = std::fs::remove_file(&old);
+    swapped
+}
+
+fn links_start(exe: &Path) -> io::Result<()> {
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    set_text(&format!(r"{SCHEME}\shell\open\command"), "", &command)
+}
+
 pub fn register(home: &Path) -> io::Result<()> {
-    let exe = executable(home);
-    let exe = exe.to_string_lossy();
+    let path = executable(home);
+    let exe = path.to_string_lossy();
     set_text(SCHEME, "", "URL:SelfCut Companion")?;
     set_text(SCHEME, "URL Protocol", "")?;
     set_text(&format!(r"{SCHEME}\DefaultIcon"), "", &format!("\"{exe}\",0"))?;
-    set_text(&format!(r"{SCHEME}\shell\open\command"), "", &format!("\"{exe}\" \"%1\""))?;
+    links_start(&path)?;
     // The entry in Settings > Apps, where people look to remove something.
     set_text(UNINSTALL, "DisplayName", "SelfCut Companion")?;
     set_text(UNINSTALL, "Publisher", "SelfCut")?;

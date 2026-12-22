@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,7 +28,7 @@ export interface ToolAnswer {
 }
 
 /**
- * A Companion of its own: own state, own folders, own port, nothing installed.
+ * A Companion of its own: own state, own folders, nothing installed.
  * Started the way it is in life, by the first call an MCP client makes.
  */
 export class Rig {
@@ -39,15 +39,18 @@ export class Rig {
     readonly dir: string,
     private readonly env: Record<string, string>,
     private readonly options: string[],
-    readonly port: number,
   ) {}
 
-  static async create(): Promise<Rig> {
+  /**
+   * On a port of its own, so as not to meet the Companion of the person running
+   * this. A page only knows the usual three, and proofs are bound to the port:
+   * with `usualPorts` it takes whichever of them is free.
+   */
+  static async create(usualPorts: boolean): Promise<Rig> {
     // Resolved, since the Companion answers with real paths.
     const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'selfcut-e2e-')));
     const home = path.join(dir, 'home');
     await mkdir(home);
-    const port = await freePort();
     const env: Record<string, string> = {
       ...(process.env as Record<string, string>),
       SELFCUT_STATE_DIR: path.join(dir, 'state'),
@@ -56,26 +59,31 @@ export class Rig {
     };
     // Chromium has no sandbox to offer to root, which CI containers often are.
     if (process.getuid?.() === 0) env.SELFCUT_BROWSER_ARGS ??= '--no-sandbox';
-    const options = ['--no-install', '--no-tray', '--root', home, '--port', String(port)];
+    const options = ['--no-install', '--no-tray', '--root', home];
+    if (!usualPorts) options.push('--port', String(await freePort()));
     if (process.env.COMPANION_E2E_EMBEDDED) {
       options.push('--allow-origin', new URL(EDITOR).origin);
     } else {
       options.push('--app-url', EDITOR);
     }
-    return new Rig(home, env, options, port);
+    return new Rig(home, env, options);
   }
 
   /** Run the binary, as a person or the operating system would. */
   async command(...args: string[]): Promise<string> {
-    const { stdout } = await run(BINARY, [...this.options, ...args], { env: this.env });
+    // A link comes from outside, so the binary takes nothing next to one. It
+    // finds the running Companion through its state folder.
+    const options = args[0]?.startsWith('selfcut://') ? [] : this.options;
+    const { stdout } = await run(BINARY, [...options, ...args], { env: this.env });
     return stdout;
   }
 
-  async connect(name = 'e2e'): Promise<Agent> {
+  /** `folder` confines this one agent, as in the settings of its MCP client. */
+  async connect(name = 'e2e', folder = this.dir): Promise<Agent> {
     const client = new Client({ name, version: '1.0.0' });
     const transport = new StdioClientTransport({
       command: BINARY,
-      args: [...this.options, 'mcp'],
+      args: [...this.options.map((option) => (option === this.dir ? folder : option)), 'mcp'],
       env: this.env,
       stderr: 'inherit',
     });
@@ -88,7 +96,9 @@ export class Rig {
 
   async running(): Promise<boolean> {
     try {
-      const response = await fetch(`http://127.0.0.1:${this.port}/v1/hello`);
+      const record = path.join(this.env.SELFCUT_STATE_DIR!, 'instance.json');
+      const { port } = JSON.parse(await readFile(record, 'utf8')) as { port: number };
+      const response = await fetch(`http://127.0.0.1:${port}/v1/hello`);
       return response.ok;
     } catch {
       return false;
@@ -226,11 +236,10 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-export const test = base.extend<{ rig: Rig; agent: Agent }>({
-  // Playwright reads the fixtures a function needs off its first parameter.
-  // oxlint-disable-next-line no-empty-pattern
-  rig: async ({}, provide) => {
-    const rig = await Rig.create();
+export const test = base.extend<{ usualPorts: boolean; rig: Rig; agent: Agent }>({
+  usualPorts: [false, { option: true }],
+  rig: async ({ usualPorts }, provide) => {
+    const rig = await Rig.create(usualPorts);
     try {
       await provide(rig);
     } finally {

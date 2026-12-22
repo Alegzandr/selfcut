@@ -30,6 +30,14 @@ fn reap(mut child: Child) {
     std::thread::spawn(move || child.wait());
 }
 
+/// At once, without asking.
+pub fn kill(pid: u32) {
+    if let Ok(pid @ 2..) = i32::try_from(pid) {
+        // SAFETY: a plain system call.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+}
+
 /// A web address or a folder, in whatever the user opens it with.
 pub fn open(target: impl AsRef<OsStr>) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -97,19 +105,25 @@ impl Drop for Tree {
     }
 }
 
-/// Resolves when the system or a terminal asks this process to end.
-pub async fn asked_to_stop() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let wait = async |kind| match signal(kind) {
-        Ok(mut signal) => {
-            signal.recv().await;
+/// Resolves when the system or a terminal asks this process to end. Heard from
+/// the call on, not from the first poll: until then, being asked is being killed.
+pub fn asked_to_stop() -> impl Future<Output = ()> + Send + use<> {
+    use tokio::signal::unix::{Signal, SignalKind, signal};
+    async fn heard(signal: Option<Signal>) {
+        match signal {
+            Some(mut signal) => drop(signal.recv().await),
+            None => std::future::pending().await,
         }
-        Err(_) => std::future::pending().await,
-    };
-    tokio::select! {
-        () = wait(SignalKind::terminate()) => {}
-        () = wait(SignalKind::interrupt()) => {}
-        () = wait(SignalKind::hangup()) => {}
+    }
+    let [terminate, interrupt, hangup] =
+        [SignalKind::terminate(), SignalKind::interrupt(), SignalKind::hangup()]
+            .map(|kind| signal(kind).ok());
+    async move {
+        tokio::select! {
+            () = heard(terminate) => {}
+            () = heard(interrupt) => {}
+            () = heard(hangup) => {}
+        }
     }
 }
 

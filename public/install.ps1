@@ -24,10 +24,13 @@
   $folder = Join-Path ([IO.Path]::GetTempPath()) ('selfcut-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $folder | Out-Null
   try {
-    # Newest first, and drafts are not listed.
-    $tag = (Invoke-RestMethod -UseBasicParsing -Uri $api) |
+    # GitHub does not list them in the order of their versions.
+    $listed = Invoke-RestMethod -UseBasicParsing -Uri $api
+    $tag = $listed |
+      Where-Object { -not $_.draft -and -not $_.prerelease } |
       ForEach-Object { $_.tag_name } |
-      Where-Object { $_ -match '^companion-v\d+\.\d+\.\d+$' } |
+      Where-Object { $_ -match '^companion-v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$' } |
+      Sort-Object -Descending { [version]$_.Substring('companion-v'.Length) } |
       Select-Object -First 1
     if (-not $tag) { throw 'There is no release of SelfCut Companion yet.' }
 

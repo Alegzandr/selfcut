@@ -4,8 +4,11 @@
 //! - `tools`: what each tool does
 //! - `projects`, `document`: projects on disk, and the page that edits them
 //! - `jobs`: renders in the background
+//! - `scope`: the folders one agent may use
 //! - `state`: which agent is around, and what it is working on
 //! - `mcp`: the stdio server, a separate process that forwards to the rest
+
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +22,7 @@ mod jobs;
 mod mcp;
 mod projects;
 mod schema;
+mod scope;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -38,6 +42,10 @@ pub struct AgentCall {
     #[serde(default)]
     pub arguments: Value,
     pub client: AgentInfo,
+    /// The folders this agent was given with `mcp --root`. They stand in for
+    /// those of the Companion, which may have been running since before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Vec<PathBuf>>,
 }
 
 /// One line of its answer.

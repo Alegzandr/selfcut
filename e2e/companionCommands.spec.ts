@@ -64,7 +64,7 @@ class FakeCompanion {
     const url = new URL(req.url!, this.baseUrl);
     const headers: Record<string, string> = {
       'Access-Control-Allow-Origin': req.headers.origin ?? '*',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-File-Name',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-File-Name, X-Session',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE',
       'Access-Control-Allow-Private-Network': 'true',
       'Access-Control-Max-Age': '600',
@@ -292,7 +292,7 @@ test.describe('with a Companion', () => {
           (err: Error) => ({ error: err.name, progress }),
         );
       },
-      { modules: urls, options: call, connection: { baseUrl: companion.baseUrl, token: TOKEN } },
+      { modules: urls, options: call, connection: { baseUrl: companion.baseUrl, token: TOKEN, session: 'page-1' } },
     );
   }
 
@@ -346,7 +346,7 @@ test.describe('with a Companion', () => {
         );
         return { name: file.name, size: file.size, lastModified: file.lastModified, seen };
       },
-      { url: module, connection: { baseUrl: companion.baseUrl, token: TOKEN } },
+      { url: module, connection: { baseUrl: companion.baseUrl, token: TOKEN, session: 'page-1' } },
     );
     expect(converted).toMatchObject({ name: 'converted.mp4', lastModified: 42, size: readFileSync(FIXTURE_MP4).length });
     expect(converted.seen.at(-1)).toBe(1);

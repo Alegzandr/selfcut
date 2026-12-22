@@ -25,6 +25,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+    OpenProcess, PROCESS_TERMINATE, TerminateProcess,
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -86,6 +87,18 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
         .spawn()
         .or_else(|_| command.creation_flags(flags).spawn())
         .map(drop)
+}
+
+/// At once, without asking.
+pub fn kill(pid: u32) {
+    // SAFETY: the handle is checked, and closed after its only use.
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !process.is_null() {
+            TerminateProcess(process, 1);
+            CloseHandle(process);
+        }
+    }
 }
 
 /// A web address or a folder, in whatever the user opens it with.
@@ -168,9 +181,14 @@ impl Drop for Tree {
     }
 }
 
-/// Resolves on Ctrl+C, which only a run with a console gets.
-pub async fn asked_to_stop() {
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
+/// Resolves on Ctrl+C, which only a run with a console gets. Heard from the call
+/// on, not from the first poll.
+pub fn asked_to_stop() -> impl Future<Output = ()> + Send + use<> {
+    let asked = tokio::signal::windows::ctrl_c().ok();
+    async move {
+        match asked {
+            Some(mut asked) => drop(asked.recv().await),
+            None => std::future::pending().await,
+        }
     }
 }

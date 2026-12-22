@@ -165,18 +165,26 @@ ask for a copy: `save_project_as`, then `open_project`.
 ## Your files
 
 - Agents read and write inside your home folder, minus hidden folders and the
-  system's private ones. `--root <folder>` replaces that with a folder of your
-  choice, and can be repeated.
-- They read media, subtitles, `.cube` and `.selfcut` files, nothing else. Sources
-  are never changed.
+  system's private ones. To confine an agent, put `--root <folder>` before `mcp`
+  in its settings: that folder replaces your home for this agent, whether or not
+  the Companion was already running, and for no other. It can be repeated. The
+  agent then sees no project, render or source outside of it. The project open in
+  your browser is not a folder: the Companion menu decides about that one.
+- They read media, subtitles, `.cube` and `.selfcut` files, nothing else.
 - They create files. Replacing one takes `overwrite: true`, and only for the
   kinds of files SelfCut makes.
+- Footage is never replaced, `overwrite` or not. That covers the files agents
+  worked with since the Companion started and the last 2,000 from before, under
+  whatever name, and files that a project open in the Companion or in a tab names
+  by the same name and size. It cannot cover a project it has never opened.
 - Before the first change to an existing project file, the original is copied to
   the `backups` folder of the Companion's private data. The ten latest of each
   project are kept.
 - If a project file changed on disk while an agent was editing it, that file is
   left alone: the agent's version goes to `name (agent version).selfcut` next to
   it.
+- A project saved by a newer SelfCut than the one inside the Companion can be
+  looked at and rendered. It is not edited if that would lose part of the file.
 - Pictures an agent asks for (`preview_frames`, `inspect_media`) are sent to the
   provider of its model, like the rest of your conversation with it. SelfCut
   itself sends them nowhere.
@@ -195,6 +203,9 @@ ask for a copy: `save_project_as`, then `open_project`.
 - A project file names its sources without saying where they are. The Companion
   finds the ones it has seen before and the ones next to the project; the rest
   has to be relinked.
+- A `.selfcut` file over 48 MB is refused. Real ones are far below that.
+- When you shut agents out of a tab, the Companion cannot tell which files that
+  tab uses, unless an agent worked with them before.
 - Without a Chromium-based browser, only the live project can be edited.
 
 ## When something fails
@@ -209,7 +220,10 @@ worth knowing:
 | `project_conflict` | The file changed under the agent. The edit is applied, in a file next to it |
 | `render_running` | Wait with `get_job`, or `cancel_job` |
 | `page_gone`, `connection_lost` | It is not known whether the edit was made: look before trying again |
-| `path_not_allowed` | Outside the folders agents may use |
+| `path_not_allowed` | Outside the folders this agent may use |
+| `is_a_source` | The file to replace is footage. Write to another path |
+| `project_newer` | Saved by a newer SelfCut: update the Companion, edit it in the browser, or edit a copy |
+| `project_too_large` | Not a project, whatever its name says |
 
 `selfcut-companion doctor` checks ffmpeg, the browser and the folders. To talk to
 the server by hand:

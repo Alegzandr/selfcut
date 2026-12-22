@@ -11,6 +11,32 @@ export interface Connection {
   /** `http://127.0.0.1:47811`, no trailing slash. */
   readonly baseUrl: string;
   readonly token: string;
+  /**
+   * Which page load is asking, sent with every request. Tabs of one browser
+   * share a token, so this is how the Companion knows whose exports and
+   * conversions to end when a tab closes, and which one came back when it
+   * reconnects.
+   */
+  readonly session: string;
+}
+
+let pageId: string | null = null;
+
+/** A connection for this page, once whoever is at `baseUrl` may have the token. */
+export function connectionTo(baseUrl: string, token: string): Connection {
+  pageId ??= crypto.randomUUID();
+  return { baseUrl, token, session: pageId };
+}
+
+/**
+ * Connections that were lost. The port may belong to another program by now, and
+ * whoever still holds one of these (a conversion being followed, a render being
+ * cleaned up) must not send it the token.
+ */
+const retired = new WeakSet<Connection>();
+
+export function retire(connection: Connection): void {
+  retired.add(connection);
 }
 
 /** A failure the Companion described, or `unreachable` when it did not answer. */
@@ -26,18 +52,28 @@ export class CompanionError extends Error {
   }
 }
 
+/** The headers that say who is asking. */
+export const credentials = ({ token, session }: Connection) => ({
+  Authorization: `Bearer ${token}`,
+  'X-Session': session,
+});
+
 /**
  * One authenticated request. Resolves with the response when it is a success and
  * throws a `CompanionError` otherwise, so no caller can mistake an error body
  * for a result. An abort is rethrown untouched: it is the caller's own.
  */
 export async function companionFetch(
-  { baseUrl, token }: Connection,
+  connection: Connection,
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
+  if (retired.has(connection)) {
+    throw new CompanionError('unreachable', 'The connection to the Companion was lost.');
+  }
+  const { baseUrl } = connection;
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
+  for (const [name, value] of Object.entries(credentials(connection))) headers.set(name, value);
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, { ...init, headers, cache: 'no-store' });

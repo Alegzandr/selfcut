@@ -19,10 +19,12 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::document::{self, Outline};
+use super::scope::Scope;
 use crate::app::App;
 use crate::error::{ApiError, Result};
 use crate::files::Files;
 use crate::hub::{CommandResult, PageId, Progress};
+use crate::media::Wanted;
 use crate::util::{Hash, lock, private_dir, write_private};
 
 /// Serializing is instant. A page that takes this long is hung, and holding on
@@ -81,6 +83,10 @@ struct Open {
     backed_up: bool,
     /// The engine had it once, with an undo history.
     loaded_once: bool,
+    /// What the engine gave back of it was compared with the file.
+    vouched: bool,
+    /// The folders of whoever used it last, which it is saved within.
+    files: Files,
     /// Not on disk yet: what to create.
     fresh: Option<Fresh>,
 }
@@ -96,6 +102,9 @@ struct Fresh {
 struct Slot {
     page: Option<PageId>,
     loaded: Option<String>,
+    /// The folders its sources were looked for in. An agent with others must not
+    /// see what this one was allowed.
+    roots: Vec<PathBuf>,
     /// A command may have changed the project since the last save.
     unsaved: bool,
 }
@@ -142,27 +151,35 @@ impl Projects {
         lock(&self.0.registry)
     }
 
-    pub fn list(&self) -> Vec<Summary> {
+    /// Those an agent may know of.
+    pub fn list(&self, scope: &Scope) -> Vec<Summary> {
+        let mut list = self.all();
+        list.retain(|open| scope.covers(&open.path));
+        list
+    }
+
+    pub fn all(&self) -> Vec<Summary> {
         let summary = |open: &Open| Summary { id: open.id.clone(), path: open.path.clone() };
         self.registry().open.iter().map(summary).collect()
     }
 
     /// The project an id stands for, reopening one that was closed or that a
-    /// previous run of the Companion knew.
-    pub fn find(&self, app: &App, id: &str) -> Option<String> {
+    /// previous run of the Companion knew. Not one outside the agent's folders.
+    pub fn find(&self, app: &App, scope: &Scope, id: &str) -> Option<String> {
         let mut registry = self.registry();
-        if registry.open.iter().any(|open| open.id == id) {
-            return Some(id.to_owned());
+        if let Some(open) = registry.open.iter().find(|open| open.id == id) {
+            return scope.covers(&open.path).then(|| id.to_owned());
         }
-        let mut by_document = registry.open.iter().filter(|open| open.document_id == id);
+        let mut by_document =
+            registry.open.iter().filter(|open| open.document_id == id && scope.covers(&open.path));
         if let (Some(open), None) = (by_document.next(), by_document.next()) {
             return Some(open.id.clone());
         }
         let known = &registry.remembered(app).projects;
         let path = known.iter().find(|known| known.id == id)?.path.clone();
         // It was let in before, but the allowed folders may have changed since.
-        let path = app.files.read_path(&path.to_string_lossy()).ok()?;
-        registry.open.push(Open::new(id.to_owned(), path));
+        let path = scope.files.read_path(&path.to_string_lossy()).ok()?;
+        registry.open.push(Open::new(id.to_owned(), path, scope.files.clone()));
         Some(id.to_owned())
     }
 
@@ -217,32 +234,40 @@ impl Projects {
     pub async fn create(
         &self,
         app: &App,
+        scope: &Scope,
         path: PathBuf,
         name: &str,
         aspect_ratio: &str,
         progress: &Reports,
     ) -> Result<Opened> {
         let fresh = Fresh { name: name.to_owned(), aspect_ratio: aspect_ratio.to_owned() };
-        self.add(app, path, Some(fresh), progress).await
+        self.add(app, scope, path, Some(fresh), progress).await
     }
 
     /// Open a file that went through the jail, or come back to it.
-    pub async fn open(&self, app: &App, path: PathBuf, progress: &Reports) -> Result<Opened> {
+    pub async fn open(
+        &self,
+        app: &App,
+        scope: &Scope,
+        path: PathBuf,
+        progress: &Reports,
+    ) -> Result<Opened> {
         match self.opened_from(&path) {
-            Some(id) => self.load(app, &id, progress).await,
-            None => self.add(app, path, None, progress).await,
+            Some(id) => self.load(app, scope, &id, progress).await,
+            None => self.add(app, scope, path, None, progress).await,
         }
     }
 
     async fn add(
         &self,
         app: &App,
+        scope: &Scope,
         path: PathBuf,
         fresh: Option<Fresh>,
         progress: &Reports,
     ) -> Result<Opened> {
-        let id = self.registry().add(app, path, fresh);
-        let opened = self.load(app, &id, progress).await;
+        let id = self.registry().add(app, scope, path, fresh);
+        let opened = self.load(app, scope, &id, progress).await;
         if opened.is_err() {
             let mut registry = self.registry();
             registry.open.retain(|open| open.id != id);
@@ -252,16 +277,20 @@ impl Projects {
         opened
     }
 
-    async fn load(&self, app: &App, id: &str, progress: &Reports) -> Result<Opened> {
-        let (id, progress) = (id.to_owned(), progress.clone());
+    async fn load(&self, app: &App, scope: &Scope, id: &str, progress: &Reports) -> Result<Opened> {
+        let (id, scope, progress) = (id.to_owned(), scope.clone(), progress.clone());
         detached(app, move |app, mut gone| async move {
             let projects = &app.agent.projects;
             let mut slot = until(&mut gone, projects.0.slot.clone().lock_owned()).await?;
             let mut notes = Vec::new();
-            until(&mut gone, projects.prepare(&app, &mut slot, &id, &progress, &mut notes))
-                .await??;
+            let ready = projects.prepare(&app, &scope, &mut slot, &id, &progress, &mut notes);
+            until(&mut gone, ready).await??;
             let Open { path, document_id, .. } = projects.get(&id)?;
-            let missing = missing_from(&app, &path, &read(&path).await.unwrap_or_default());
+            let project = path.clone();
+            let missing = blocking(move || {
+                Ok(missing_from(&scope, &project, &document::read(&project).unwrap_or_default()))
+            })
+            .await?;
             Ok(Opened { id, path, document_id, missing, notes })
         })
         .await
@@ -294,24 +323,29 @@ impl Projects {
     pub async fn run(
         &self,
         app: &App,
+        scope: &Scope,
         id: &str,
         request: Request,
         progress: &Reports,
     ) -> Result<Outcome> {
-        let (id, progress) = (id.to_owned(), progress.clone());
+        let (id, scope, progress) = (id.to_owned(), scope.clone(), progress.clone());
         detached(app, move |app, mut gone| async move {
             let projects = &app.agent.projects;
             let mut slot = until(&mut gone, projects.0.slot.clone().lock_owned()).await?;
             let mut notes = Vec::new();
             let mut retried = false;
             loop {
-                let page =
-                    until(&mut gone, projects.prepare(&app, &mut slot, &id, &progress, &mut notes))
-                        .await??;
-                slot.unsaved |= request.writes;
+                let ready = projects.prepare(&app, &scope, &mut slot, &id, &progress, &mut notes);
+                let page = until(&mut gone, ready).await??;
                 let params = request.params.clone();
-                let sent = app.hub.request(page, request.method, params, Some(progress.clone()));
-                let answer = match until(&mut gone, sent).await {
+                let work = async {
+                    if request.writes {
+                        projects.vouch(&app, page, &id).await?;
+                        slot.unsaved = true;
+                    }
+                    app.hub.request(page, request.method, params, Some(progress.clone())).await
+                };
+                let answer = match until(&mut gone, work).await {
                     Ok(answer) => answer,
                     Err(cancelled) => {
                         // The page may have done half of it. The agent is gone, so
@@ -366,18 +400,19 @@ impl Projects {
     pub async fn begin_render(
         &self,
         app: &App,
+        scope: &Scope,
         id: &str,
         job: &str,
         progress: &Reports,
     ) -> Result<(RenderGuard, Vec<String>)> {
-        let (id, job, progress) = (id.to_owned(), job.to_owned(), progress.clone());
+        let (id, job, scope, progress) =
+            (id.to_owned(), job.to_owned(), scope.clone(), progress.clone());
         detached(app, move |app, mut gone| async move {
             let projects = &app.agent.projects;
             let mut slot = until(&mut gone, projects.0.slot.clone().lock_owned()).await?;
             let mut notes = Vec::new();
-            let page =
-                until(&mut gone, projects.prepare(&app, &mut slot, &id, &progress, &mut notes))
-                    .await??;
+            let ready = projects.prepare(&app, &scope, &mut slot, &id, &progress, &mut notes);
+            let page = until(&mut gone, ready).await??;
             Ok((projects.mark_rendering(page, &job)?, notes))
         })
         .await
@@ -413,6 +448,7 @@ impl Projects {
     async fn prepare(
         &self,
         app: &App,
+        scope: &Scope,
         slot: &mut Slot,
         id: &str,
         progress: &Reports,
@@ -423,7 +459,7 @@ impl Projects {
             *slot = Slot { page: Some(page), ..Slot::default() };
         }
         let mut open = self.get(id)?;
-        if slot.loaded.as_deref() == Some(id) {
+        if slot.loaded.as_deref() == Some(id) && slot.roots == scope.files.roots() {
             let settled = open.edited || slot.unsaved || self.rendering().contains_key(&page);
             if settled || !changed_on_disk(&open).await {
                 return Ok(page);
@@ -438,6 +474,9 @@ impl Projects {
                 // A conflict moved the other project to another file, never this
                 // one, but what we know of this one must still be current.
                 open = self.get(id)?;
+                if !scope.covers(&open.path) {
+                    return Err(ApiError::not_found("The project was moved."));
+                }
             }
             if open.loaded_once {
                 notes.push(
@@ -448,8 +487,10 @@ impl Projects {
             }
         }
         slot.loaded = None;
-        notes.extend(self.load_into(app, page, &open, progress).await?);
+        self.update(id, |open| open.files = scope.files.clone());
+        notes.extend(self.load_into(app, scope, page, &open, progress).await?);
         slot.loaded = Some(id.to_owned());
+        slot.roots = scope.files.roots().to_vec();
         if open.fresh.is_some() {
             slot.unsaved = true;
             self.save(app, slot).await?;
@@ -461,6 +502,7 @@ impl Projects {
     async fn load_into(
         &self,
         app: &App,
+        scope: &Scope,
         page: PageId,
         open: &Open,
         progress: &Reports,
@@ -473,16 +515,22 @@ impl Projects {
                 "media": [],
             })
         } else {
-            let text = read(&open.path).await?;
-            let outline = document::outline(&text)?;
-            let (media, _) = locate(app, &open.path, &outline);
-            self.update(&open.id, |open| {
+            let (path, scope) = (open.path.clone(), scope.clone());
+            let (text, outline, known, media) = blocking(move || {
+                let text = document::read(&path)?;
+                let outline = document::outline(&text)?;
                 let known = document::fingerprint(&text);
+                let media = register(&scope, &path, &outline);
+                Ok((text, outline, known, media))
+            })
+            .await?;
+            self.update(&open.id, |open| {
                 // The original to keep is the last version not written by us.
                 open.backed_up &= open.known == Some(known);
                 open.known = Some(known);
                 open.document_id = outline.id;
                 open.edited = false;
+                open.vouched = false;
             });
             let name = open.path.file_stem().unwrap_or_default().to_string_lossy();
             json!({ "document": text, "name": name, "media": media })
@@ -493,6 +541,38 @@ impl Projects {
         self.update(&open.id, |open| open.loaded_once = true);
         let problems = answer.data["problems"].as_array().into_iter().flatten();
         Ok(problems.filter_map(Value::as_str).map(str::to_owned).collect())
+    }
+
+    /// Before the first change to a file: make sure that the engine holds all of
+    /// it, so that saving loses nothing. A file from a newer editor may have more.
+    async fn vouch(&self, app: &App, page: PageId, id: &str) -> Result<()> {
+        let open = self.get(id)?;
+        if open.vouched {
+            return Ok(());
+        }
+        let held = app.hub.request(page, "project.serialize", json!({}), None).await?;
+        let held = document_of(&held)?;
+        let lost = blocking(move || {
+            // Deleted meanwhile: there is nothing left to lose.
+            let file = document::read(&open.path).unwrap_or_default();
+            Ok(document::dropped(&file, &held))
+        })
+        .await?;
+        if lost.is_empty() {
+            self.update(id, |open| open.vouched = true);
+            return Ok(());
+        }
+        Err(ApiError::new(
+            "project_newer",
+            format!(
+                "Nothing was changed. This project was saved by a newer SelfCut than the one in \
+                 this Companion, which would lose part of it: {}. Update the Companion, or ask the \
+                 user to open the project in their browser and edit it there as \"live\". A copy \
+                 made with save_project_as can be edited, without that part.",
+                lost.join(", ")
+            ),
+        )
+        .status(409))
     }
 
     /// Write the loaded project to its file. `Some` tells of a file that changed
@@ -522,9 +602,8 @@ impl Projects {
             return Ok(None);
         }
         let backups = app.config.state_dir.join("backups");
-        let files = app.files.clone();
         let document_id = document::outline(&text)?.id;
-        let written = blocking(move || write(&files, &backups, &open, &text)).await?;
+        let written = blocking(move || write(&backups, &open, &text)).await?;
         slot.unsaved = false;
         self.update(&id, |open| {
             open.known = Some(known);
@@ -532,6 +611,7 @@ impl Projects {
             // An empty project just created is nobody's work yet.
             open.edited = open.fresh.take().is_none();
             open.backed_up = true;
+            open.vouched = true;
             if let Written::Beside(path) = &written {
                 open.path.clone_from(path);
             }
@@ -551,11 +631,12 @@ impl Projects {
     pub async fn serialize(
         &self,
         app: &App,
+        scope: &Scope,
         id: &str,
         progress: &Reports,
     ) -> Result<(String, Vec<String>)> {
         let request = Request { method: "project.serialize", params: json!({}), writes: false };
-        let outcome = self.run(app, id, request, progress).await?;
+        let outcome = self.run(app, scope, id, request, progress).await?;
         Ok((document_of(&outcome.result)?, outcome.notes))
     }
 
@@ -582,7 +663,7 @@ impl Drop for RenderGuard {
 }
 
 impl Open {
-    fn new(id: String, path: PathBuf) -> Self {
+    fn new(id: String, path: PathBuf, files: Files) -> Self {
         Self {
             id,
             path,
@@ -591,6 +672,8 @@ impl Open {
             edited: false,
             backed_up: false,
             loaded_once: false,
+            vouched: false,
+            files,
             fresh: None,
         }
     }
@@ -609,7 +692,7 @@ impl Registry {
     }
 
     /// Give a file the id agents use for it: readable, and the same each time.
-    fn add(&mut self, app: &App, path: PathBuf, fresh: Option<Fresh>) -> String {
+    fn add(&mut self, app: &App, scope: &Scope, path: PathBuf, fresh: Option<Fresh>) -> String {
         let known = self.remembered(app).projects.iter().find(|known| known.path == path);
         let id = known.map(|known| known.id.clone()).unwrap_or_else(|| {
             let base = slug(&path);
@@ -626,7 +709,7 @@ impl Registry {
                 .find(|id| !taken(id))
                 .expect("fewer than 4 billion projects")
         });
-        self.open.push(Open { fresh, ..Open::new(id.clone(), path) });
+        self.open.push(Open { fresh, ..Open::new(id.clone(), path, scope.files.clone()) });
         self.remember(app, &id);
         id
     }
@@ -668,7 +751,7 @@ enum Written {
     Beside(PathBuf),
 }
 
-fn write(files: &Files, backups: &Path, open: &Open, text: &str) -> Result<Written> {
+fn write(backups: &Path, open: &Open, text: &str) -> Result<Written> {
     let failed = |path: &Path, err: std::io::Error| {
         ApiError::new(
             "save_failed",
@@ -681,11 +764,14 @@ fn write(files: &Files, backups: &Path, open: &Open, text: &str) -> Result<Writt
         )
         .status(500)
     };
-    let on_disk = std::fs::read(&open.path)
-        .ok()
-        .map(|bytes| document::fingerprint(&String::from_utf8_lossy(&bytes)));
+    // One that is there but cannot be read is someone else's by now.
+    let on_disk = match document::read(&open.path) {
+        Ok(text) => Some(document::fingerprint(&text)),
+        Err(_) if open.path.is_file() => Some(Hash::default()),
+        Err(_) => None,
+    };
     // Asked again at each save: a link swapped in since must not lead us out.
-    let allowed = |path: &Path, replace| files.write_path(&path.to_string_lossy(), replace);
+    let allowed = |path: &Path, replace| open.files.write_path(&path.to_string_lossy(), replace);
     if open.fresh.is_some() || on_disk.is_none() {
         // Whatever appeared there meanwhile is not ours to replace.
         let path = allowed(&open.path, false)?;
@@ -709,40 +795,40 @@ fn write(files: &Files, backups: &Path, open: &Open, text: &str) -> Result<Writt
 }
 
 async fn changed_on_disk(open: &Open) -> bool {
-    match tokio::fs::read_to_string(&open.path).await {
-        Ok(text) => open.known != Some(document::fingerprint(&text)),
-        // Deleted or unreadable: what the engine holds is all there is.
-        Err(_) => false,
-    }
-}
-
-async fn read(path: &Path) -> Result<String> {
-    tokio::fs::read_to_string(path)
+    let (path, known) = (open.path.clone(), open.known);
+    // Deleted or unreadable: what the engine holds is all there is.
+    blocking(move || Ok(known != Some(document::fingerprint(&document::read(&path)?))))
         .await
-        .map_err(|err| ApiError::not_found(format!("{} could not be read: {err}.", path.display())))
+        .unwrap_or(false)
 }
 
-/// The files a project needs, found or not.
-fn locate(app: &App, project: &Path, outline: &Outline) -> (Vec<Value>, Vec<Missing>) {
-    let mut found = Vec::new();
-    let mut missing = Vec::new();
-    for (asset_id, source) in &outline.sources {
-        let date = source.last_modified as i64;
-        let item = app
-            .media
-            .locate(&source.name, source.size, date, project.parent())
-            .and_then(|path| app.media.register(&path).ok());
-        match item {
-            Some(item) => found.push(json!({ "assetId": asset_id, "item": item })),
-            None => missing.push(Missing { asset_id: asset_id.clone(), name: source.name.clone() }),
-        }
-    }
-    (found, missing)
+/// Where the sources of a project are, in the order it names them.
+fn locate(scope: &Scope, project: &Path, outline: &Outline) -> Vec<Option<PathBuf>> {
+    let wanted = outline.sources.iter().map(|(_, source)| Wanted {
+        name: &source.name,
+        size: source.size,
+        last_modified: source.last_modified as i64,
+    });
+    scope.media.locate(&wanted.collect::<Vec<_>>(), project.parent())
+}
+
+/// The sources that were found, in the shape `project.load` takes.
+fn register(scope: &Scope, project: &Path, outline: &Outline) -> Vec<Value> {
+    let found = locate(scope, project, outline);
+    let ids = outline.sources.iter().map(|(id, _)| id);
+    let (ids, paths): (Vec<_>, Vec<_>) =
+        ids.zip(found).filter_map(|(id, path)| Some((id, path?))).unzip();
+    let items = scope.media.register_all(&paths);
+    let media = ids.into_iter().zip(items);
+    media.filter_map(|(id, item)| Some(json!({ "assetId": id, "item": item? }))).collect()
 }
 
 /// Sources that opening this document from `project` would not find.
-pub fn missing_from(app: &App, project: &Path, text: &str) -> Vec<Missing> {
-    document::outline(text).map(|outline| locate(app, project, &outline).1).unwrap_or_default()
+pub fn missing_from(scope: &Scope, project: &Path, text: &str) -> Vec<Missing> {
+    let Ok(outline) = document::outline(text) else { return Vec::new() };
+    let found = locate(scope, project, &outline);
+    let missing = outline.sources.into_iter().zip(found).filter(|(_, path)| path.is_none());
+    missing.map(|((asset_id, source), _)| Missing { asset_id, name: source.name }).collect()
 }
 
 pub fn document_of(result: &CommandResult) -> Result<String> {

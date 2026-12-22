@@ -4,14 +4,16 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use hyper::Method;
 use serde_json::json;
 
 use crate::app::{App, Exit};
 use crate::client::Client;
-use crate::config::{Command, Config, HELP, VERSION};
+use crate::config::{self, Command, Config, HELP, VERSION};
 use crate::instance::{Instance, Lock};
+use crate::trial::{self, Start};
 use crate::update::{self, Source};
-use crate::{agent, install, instance, log, platform, scratch, server, util, web};
+use crate::{agent, install, instance, log, outputs, platform, scratch, server, util, web};
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let (config, command) = match Config::from_args(args) {
@@ -50,7 +52,17 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
                 Err(err) => fail(&err),
             },
             Command::Uninstall => match install::uninstall(&config).await {
-                Ok(()) => say("SelfCut Companion is removed. Projects and renders are untouched."),
+                Ok(kept) => {
+                    let mut text =
+                        "SelfCut Companion is removed. Projects and renders are untouched."
+                            .to_owned();
+                    if let Some(folder) = kept {
+                        text +=
+                            "\nCopies of projects from before an agent changed them are kept in ";
+                        text += &folder.display().to_string();
+                    }
+                    say(&text)
+                }
                 Err(err) => fail(&err),
             },
             Command::Quit => {
@@ -61,7 +73,11 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             Command::Status => status(&config).await,
             Command::Doctor => doctor(&config).await,
             Command::Help => say(HELP.trim_end()),
-            Command::Version => say(VERSION),
+            Command::Version => say(config::version()),
+            Command::SelfTest => match self_test(&config).await {
+                Ok(()) => say("It works."),
+                Err(err) => fail(&err),
+            },
             Command::Run { .. } | Command::Mcp => unreachable!("handled above"),
         }
     })
@@ -94,16 +110,36 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
         return fail(&format!("{}: {err}", config.state_dir.display()));
     }
     log::init(&config.state_dir);
+    let installed = install::is_installed();
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(err) => return fail(&err),
     };
     let started = runtime.block_on(async {
-        if link.is_none() && install::settle(&config).await {
+        if link.is_some() {
+            install::repair(&config);
+        } else if install::settle(&config).await {
             return Ok(None);
         }
         let Some(lock) = only_one(&config, link.as_deref()).await? else { return Ok(None) };
+        if installed && trial::start(&config.state_dir) == Start::Failed {
+            match trial::take_back(&config.state_dir) {
+                Ok(()) => {
+                    drop(lock);
+                    install::launch(&config).map_err(|err| err.to_string())?;
+                    return Ok(None);
+                }
+                // Nothing to go back to. This one then has to do.
+                Err(err) => {
+                    log!("not back to the version before: {err}");
+                    trial::end(&config.state_dir);
+                }
+            }
+        }
+        #[cfg(debug_assertions)]
+        crate::rehearsal::at("start");
         scratch::purge(&config.state_dir);
+        outputs::purge(&config.state_dir);
         let listener = server::bind(&config.ports).await.map_err(|err| {
             let ports: Vec<_> = config.ports.iter().map(u16::to_string).collect();
             format!("no free port among {}: {err}", ports.join(", "))
@@ -115,19 +151,21 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
         {
             log!("link refused: {}", err.code);
         }
+        // Before anyone can know of this process and ask it to end.
+        let asked = platform::asked_to_stop();
         // Served before it is announced: who finds the file finds a server.
         tokio::spawn(server::serve(app.clone(), listener));
         let instance = Instance {
             port: app.config.port,
             secret: app.secret.clone(),
-            version: VERSION.into(),
+            version: config::version().into(),
             pid: std::process::id(),
         };
         lock.publish(&instance).map_err(|err| err.to_string())?;
-        log!("version {VERSION} on port {}", app.config.port);
-        Ok::<_, String>(Some((app, lock)))
+        log!("version {} on port {}", config::version(), app.config.port);
+        Ok::<_, String>(Some((app, lock, asked)))
     });
-    let (app, lock) = match started {
+    let (app, lock, asked_to_stop) = match started {
         Ok(Some(started)) => started,
         // Handed over to the one that runs, or to the installed copy.
         Ok(None) => return ExitCode::SUCCESS,
@@ -135,13 +173,23 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
     };
 
     runtime.spawn(app.clone().housekeeping());
-    if install::is_installed() && !cfg!(debug_assertions) {
-        install::remove_leftovers();
-        runtime.spawn(app.updates.clone().run(app.clone(), Source::github()));
+    if installed {
+        let config = app.config.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(config::patience(trial::LASTS)).await;
+            // By now the version before, which ran from one of them, has ended.
+            install::remove_leftovers();
+            if Client::find(&config).await.is_some() {
+                trial::end_of_own(&config.state_dir);
+            }
+        });
+        if let Some(source) = Source::of_this_build() {
+            runtime.spawn(app.updates.clone().run(app.clone(), source));
+        }
     }
     let asked = app.clone();
     runtime.spawn(async move {
-        platform::asked_to_stop().await;
+        asked_to_stop.await;
         asked.exit(Exit::Quit);
     });
 
@@ -159,14 +207,23 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
         app.encodes.abort_all().await;
     });
     let config = app.config.clone();
-    drop(lock);
-    if how == Exit::Restart
-        && let Err(err) = install::launch(&config)
-    {
-        log!("restart failed: {err}");
-    }
-    // Not waiting for connections that are still open: they are what ends.
+    // Not waiting for connections that are still open: they are what ends. The
+    // port goes with them, for the next one to have the same.
     runtime.shutdown_timeout(Duration::from_millis(500));
+    // A restart puts another version on trial, which is not over. Any other end
+    // is one it was asked for, so it did work.
+    if installed && how == Exit::Quit {
+        trial::end_of_own(&config.state_dir);
+    }
+    drop(lock);
+    if how == Exit::Restart {
+        if let Err(err) = install::launch(&config) {
+            log!("restart failed: {err}");
+        }
+        if let Ok(runtime) = self::runtime() {
+            runtime.block_on(trial::watch(&config));
+        }
+    }
     ExitCode::SUCCESS
 }
 
@@ -204,8 +261,8 @@ async fn update_now(config: &Config) -> ExitCode {
         return fail(&err);
     }
     let state_dir = config.state_dir.clone();
-    let applied =
-        tokio::task::spawn_blocking(move || update::apply(&Source::github(), &state_dir)).await;
+    let source = Source::of_this_build().unwrap_or_else(Source::github);
+    let applied = tokio::task::spawn_blocking(move || update::apply(&source, &state_dir)).await;
     match applied {
         Ok(Ok(None)) => say(&format!("{VERSION} is the latest version.")),
         Ok(Ok(Some(version))) => {
@@ -214,6 +271,35 @@ async fn update_now(config: &Config) -> ExitCode {
         Ok(Err(err)) => fail(&err.message),
         Err(err) => fail(&err),
     }
+}
+
+/// What the version before asks of a new one: that it serves, answers, and has
+/// the editor in it. On any free port, with a state of its own, beside whatever
+/// is running.
+async fn self_test(config: &Config) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    crate::rehearsal::at("test");
+    let scratch = scratch::Scratch::new(&config.state_dir).map_err(|err| err.to_string())?;
+    let mut config = Config::isolated(scratch.path());
+    util::private_dir(&config.state_dir).map_err(|err| err.to_string())?;
+    let listener = server::bind(&config.ports).await.map_err(|err| err.to_string())?;
+    config.port = listener.local_addr().map_err(|err| err.to_string())?.port();
+    let app = App::new(config);
+    let client = Client::of(&app);
+    tokio::spawn(server::serve(app, listener));
+    let hello = client.get("/v1/hello").await.map_err(|err| err.message)?;
+    if hello["app"] != "selfcut-companion" {
+        return Err("it does not say hello".into());
+    }
+    client.get("/v1/agent/tools").await.map_err(|err| err.message)?;
+    // A debug build may well be made without it.
+    if web::is_embedded() || !cfg!(debug_assertions) {
+        let page = client.bytes(Method::GET, "/app/", None).await.map_err(|err| err.message)?;
+        if !String::from_utf8_lossy(&page).contains("<script") {
+            return Err("the editor is missing".into());
+        }
+    }
+    Ok(())
 }
 
 async fn status(config: &Config) -> ExitCode {

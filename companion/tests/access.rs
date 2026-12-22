@@ -2,12 +2,16 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{companion, companion_with, eventually, hello};
-use selfcut_companion::config::EDITOR_ORIGIN;
+use selfcut_companion::client::Client;
+use selfcut_companion::config::{Config, EDITOR_ORIGIN};
 use selfcut_companion::hub::Role;
-use selfcut_companion::util::random_token;
+use selfcut_companion::instance::{self, Instance};
+use selfcut_companion::proof::{Key, encode};
+use selfcut_companion::util::{random_token, sha256};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -77,7 +81,7 @@ async fn pairing_from_the_link_to_the_revocation() {
             it.send("GET", "/v1/status", &headers, "").await
         }
     };
-    let body = || json!({ "code": random_token() }).to_string();
+    let body = || it.asks_to_pair(&random_token()).to_string();
     // Without an origin there is no telling who is asking.
     assert_eq!(it.send("POST", "/v1/pair", &[], body()).await.code(), "origin_missing");
     // A code no link brought.
@@ -105,6 +109,71 @@ async fn pairing_from_the_link_to_the_revocation() {
     assert_eq!(it.page_json(&page, "DELETE", "/v1/pair", Value::Null).await.status, 204);
     assert_eq!(session.closed().await, Some(4401));
     assert_eq!(status(EDITOR_ORIGIN, page.token.clone()).await.status, 401);
+}
+
+#[tokio::test]
+async fn it_proves_itself_before_anyone_hands_over_a_secret() {
+    let it = companion().await;
+    let page = it.paired().await;
+    let nonce = random_token();
+    let ask = async |secret: &str, origin: Option<&str>| {
+        let id = encode(&Key(&sha256(secret)).id());
+        let body = json!({ "id": id, "nonce": nonce }).to_string();
+        let headers: Vec<_> = origin.map(|origin| ("origin", origin)).into_iter().collect();
+        it.send("POST", "/v1/prove", &headers, body).await
+    };
+    let expected = |secret: &str| json!(encode(&Key(&sha256(secret)).prove(it.port, &nonce)));
+    let answer = ask(&page.token, Some(EDITOR_ORIGIN)).await;
+    assert_eq!((answer.status, &answer.json()["proof"]), (200, &expected(&page.token)));
+    assert_eq!(ask(&it.app.secret, None).await.json()["proof"], expected(&it.app.secret));
+    // Each to its holder, and to nobody else that it even exists.
+    let other = ask(&it.app.secret, Some(EDITOR_ORIGIN)).await;
+    assert_eq!((other.status, &*other.code()), (404, "unknown"));
+    assert_eq!(ask(&page.token, None).await.code(), "unknown");
+    assert_eq!(ask(&page.token, Some("https://evil.example")).await.status, 403);
+}
+
+/// Another user of the machine who was there first, and writes down what comes.
+#[tokio::test]
+async fn whoever_listens_in_our_place_learns_no_secret() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let ear = heard.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let ear = ear.clone();
+            tokio::spawn(async move {
+                let mut buffer = [0; 4096];
+                while let Ok(n @ 1..) = stream.read(&mut buffer).await {
+                    ear.lock().unwrap().extend(&buffer[..n]);
+                    // Says yes to everything, and sends a proof back.
+                    let proof = encode(&sha256("a guess"));
+                    let body = json!({ "app": "selfcut-companion", "proof": proof }).to_string();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all((head + &body).as_bytes()).await;
+                }
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::isolated(dir.path());
+    std::fs::create_dir_all(&config.state_dir).unwrap();
+    let lock = instance::acquire(&config.state_dir).unwrap().unwrap();
+    let secret = random_token();
+    let version = "1.0.0".into();
+    lock.publish(&Instance { port, secret: secret.clone(), version, pid: 1 }).unwrap();
+    assert!(Client::find(&config).await.is_none());
+    let heard = String::from_utf8(heard.lock().unwrap().clone()).unwrap();
+    assert!(heard.contains("/v1/prove"), "{heard}");
+    assert!(!heard.contains(&secret) && !heard.contains("/v1/hello"), "{heard}");
 }
 
 #[tokio::test]
@@ -136,12 +205,13 @@ async fn pairing_locks_after_five_wrong_codes() {
     let it = companion().await;
     let page = [("origin", EDITOR_ORIGIN)];
     for _ in 0..5 {
-        let answer = it.send("POST", "/v1/pair", &page, r#"{"code":"guess"}"#).await;
+        let guess = r#"{"id":"guess","nonce":"n","proof":"p"}"#;
+        let answer = it.send("POST", "/v1/pair", &page, guess).await;
         assert_eq!(answer.code(), "wrong_code");
     }
     let code = random_token();
     it.app.open_link(&format!("selfcut://pair?code={code}")).unwrap();
-    let body = json!({ "code": code }).to_string();
+    let body = it.asks_to_pair(&code).to_string();
     let answer = it.send("POST", "/v1/pair", &page, body).await;
     assert_eq!((answer.status, &*answer.code()), (429, "pairing_locked"));
 }

@@ -115,7 +115,7 @@ const callbacks = { onAgents: vi.fn(), onAgentEdit: vi.fn(), onClose: vi.fn() };
 async function connect(options: Partial<SessionOptions> = {}): Promise<FakeSocket> {
   for (const fn of Object.values(callbacks)) fn.mockReset();
   handle = await openSession({
-    connection: { baseUrl: 'http://127.0.0.1:47811', token: 'P' },
+    connection: { baseUrl: 'http://127.0.0.1:47811', token: 'P', session: 'page-1' },
     role: 'tab',
     access: 'edit',
     appVersion: '1.0.0',

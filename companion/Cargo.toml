@@ -23,6 +23,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.3"
 http-body-util = "0.1"
+hmac = "0.12"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
@@ -78,6 +79,10 @@ tokio-tungstenite = "0.29"
 [profile.dev]
 # Nobody steps through the dependencies, and their debug info is most of target/.
 debug = "line-tables-only"
+
+# The tests hash whole executables, which takes seconds without this.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 opt-level = "z"

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { link, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { brightness, difference, expect, ffprobe, test, thumbnail } from './companion-rig';
 
@@ -169,6 +169,59 @@ test('a call that cannot work says how to make it work', async ({ rig, agent }) 
   expect(await agent.refused('get_job', { job_id: 'nope' })).toContain('list_jobs');
 });
 
+test('footage survives an agent that asks to replace it', async ({ rig, agent }) => {
+  const clip = await rig.place('clip.mp4');
+  const before = await readFile(clip);
+  const alias = path.join(rig.dir, 'alias.mp4');
+  await link(clip, alias);
+  await agent.do('create_project', { name: 'Careful' });
+  await agent.do('import_media', { paths: [clip], place: 'append' });
+  for (const target of [clip, alias]) {
+    const text = await agent.refused('render_project', { path: target, overwrite: true });
+    expect(text).toContain('is_a_source');
+  }
+  expect((await readFile(clip)).equals(before)).toBe(true);
+});
+
+test('an agent keeps to its own folder, whoever started the Companion', async ({ rig, agent }) => {
+  const secret = await rig.place('clip.mp4', 'private/clip.mp4');
+  await agent.do('create_project', { name: 'Wide' });
+  await agent.do('import_media', { paths: [secret], place: 'append' });
+  const work = path.join(rig.dir, 'work');
+  await mkdir(work);
+  const confined = await rig.connect('confined', work);
+  const status = await confined.do('companion_status');
+  expect(status.allowed_folders).toEqual([work]);
+  expect(status.open_projects).toEqual([]);
+  await confined.refused('get_project', { project: 'wide' });
+  const made = await confined.do('create_project', { name: 'Narrow' });
+  expect(made.path.startsWith(work + path.sep)).toBe(true);
+  expect(await confined.refused('import_media', { paths: [secret] })).toContain('outside');
+
+  // And the other way round: started by the confined one, it still serves all.
+  await rig.command('quit');
+  await expect.poll(() => rig.running()).toBe(false);
+  await confined.do('get_project');
+  expect((await agent.do('companion_status')).allowed_folders).toEqual([rig.dir]);
+  expect((await agent.do('get_project')).name).toBe('Wide');
+});
+
+test('a project of a newer editor is left as it is', async ({ rig, agent }) => {
+  const clip = await rig.place('clip.mp4');
+  const { path: file } = await agent.do('create_project', { name: 'Newer' });
+  await agent.do('import_media', { paths: [clip], place: 'append' });
+  await agent.do('close_project');
+  const document = JSON.parse(await readFile(file, 'utf8'));
+  document.assets[0].proxy = 'clip-proxy.mp4';
+  const text = JSON.stringify(document);
+  await writeFile(file, text);
+  await agent.do('open_project', { path: file });
+  const operations = [{ op: 'add_text', text: 'x', at_ms: 0 }];
+  expect(await agent.refused('edit_timeline', { operations })).toContain('assets.proxy');
+  await agent.do('close_project');
+  expect(await readFile(file, 'utf8')).toBe(text);
+});
+
 test('a render reports, can be stopped, and frees the project', async ({ rig, agent }) => {
   const clip = await rig.place('clip.mp4');
   await agent.do('create_project', { name: 'Long' });
@@ -222,4 +275,14 @@ test('two agents, a restart in between, and nobody loses their place', async ({ 
   expect(first.name).toBe('First');
   expect(JSON.stringify(first)).toContain('from the first');
   expect(JSON.stringify(await other.do('get_project'))).toContain('from the second');
+});
+
+test('a manifest dressed as a video is refused, for a reason that can be read', async ({ rig, agent }) => {
+  const secret = await rig.place('clip.mp4', 'secret.mp4');
+  const list = await rig.write('film.avi', `ffconcat version 1.0\nfile ${path.basename(secret)}\n`);
+  await agent.do('create_project', { name: 'Trap' });
+  const refused = await agent.call('import_media', { paths: [list] });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('ffmpeg');
+  expect(refused.text).not.toContain('converter could not load');
 });

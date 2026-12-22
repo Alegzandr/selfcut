@@ -11,7 +11,8 @@ use serde::Serialize;
 
 use crate::error::{ApiError, Result};
 use crate::files::{clean_name, file_exists};
-use crate::util::{lock, random_id, sibling};
+use crate::log;
+use crate::util::{base_name, lock, private_dir, random_id, sibling, write_private};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputFile {
@@ -19,11 +20,13 @@ pub struct OutputFile {
     pub size: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Outputs(Arc<Mutex<State>>);
 
-#[derive(Default)]
 struct State {
+    /// One small file per draft, naming it: what a killed Companion leaves in
+    /// the user's folders is found and removed at the next start.
+    records: PathBuf,
     entries: HashMap<String, Entry>,
     /// Every file delivered since the start: what `/v1/reveal` may show.
     delivered: HashSet<PathBuf>,
@@ -53,9 +56,68 @@ pub struct Draft {
     temp: PathBuf,
     taken: Taken,
     done: bool,
+    /// Goes last, after the file it names.
+    _record: Option<Record>,
+}
+
+/// The suffix of a file that is still being written.
+const PART: &str = "part";
+
+struct Record(PathBuf);
+
+impl Record {
+    /// `None` when it cannot be kept, which is no reason not to render.
+    fn new(folder: &Path, temp: &Path) -> Option<Self> {
+        let record = folder.join(random_id());
+        let written = std::path::absolute(temp)
+            .and_then(|temp| Ok(serde_json::to_vec(&temp)?))
+            .and_then(|bytes| private_dir(folder).and_then(|()| write_private(&record, &bytes)));
+        match written {
+            Ok(()) => Some(Self(record)),
+            Err(err) => {
+                log!("draft not recorded: {err}");
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Remove what a Companion that was killed was in the middle of writing. Only
+/// for the process holding the instance lock, before it writes anything.
+pub fn purge(state_dir: &Path) {
+    let folder = state_dir.join("drafts");
+    for record in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let record = Record(record.path());
+        let temp: Option<PathBuf> =
+            std::fs::read(&record.0).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let Some(temp) = temp.filter(|temp| is_draft(temp)) else { continue };
+        let removed = std::fs::remove_file(&temp);
+        // On a drive that is not there today, perhaps. Kept for another day.
+        if removed.is_err() && !temp.parent().is_some_and(Path::is_dir) {
+            std::mem::forget(record);
+        }
+    }
+}
+
+/// Made by `sibling`, and nothing a record could be made to point at instead.
+fn is_draft(path: &Path) -> bool {
+    let name = base_name(path);
+    path.is_absolute() && name.starts_with('.') && name.ends_with(&format!(".{PART}"))
 }
 
 impl Outputs {
+    pub fn new(state_dir: &Path) -> Self {
+        let records = state_dir.join("drafts");
+        let (entries, delivered) = Default::default();
+        Self(Arc::new(Mutex::new(State { records, entries, delivered })))
+    }
+
     /// Returns the output id to put in `RenderParams`. Nothing is written until
     /// the page delivers, and then atomically. The caller has put `path`
     /// through the jail.
@@ -99,11 +161,13 @@ impl Outputs {
     fn open(&self, id: Option<String>, path: PathBuf, taken: Taken) -> Result<Draft> {
         let folder = path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(folder).map_err(|err| cannot_write(folder, &err))?;
-        let temp = sibling(&path, "part");
+        let temp = sibling(&path, PART);
+        // Before the file it is about, so that there is never one without.
+        let record = Record::new(&lock(&self.0).records, &temp);
         // Now rather than after a long render: a folder that cannot be written
         // to is better discovered before the work than after.
         std::fs::File::create_new(&temp).map_err(|err| cannot_write(folder, &err))?;
-        Ok(Draft { outputs: self.clone(), id, path, temp, taken, done: false })
+        Ok(Draft { outputs: self.clone(), id, path, temp, taken, done: false, _record: record })
     }
 
     /// Whether this file was written by this run of the Companion.
@@ -220,8 +284,8 @@ mod tests {
 
     #[test]
     fn a_draft_only_shows_up_complete() {
-        let dir = tempfile::tempdir().unwrap();
-        let outputs = Outputs::default();
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let outputs = Outputs::new(state.path());
         let path = dir.path().join("out.mp4");
         let id = outputs.create(path.clone(), false);
         assert!(names(dir.path()).is_empty());
@@ -245,8 +309,8 @@ mod tests {
 
     #[test]
     fn a_file_that_appeared_meanwhile_is_not_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let outputs = Outputs::default();
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let outputs = Outputs::new(state.path());
         let path = dir.path().join("out.mp4");
         let refuse = outputs.draft(&outputs.create(path.clone(), false)).unwrap();
         let replace = outputs.draft(&outputs.create(path.clone(), true)).unwrap();
@@ -260,8 +324,8 @@ mod tests {
 
     #[test]
     fn a_canceled_output_is_not_delivered() {
-        let dir = tempfile::tempdir().unwrap();
-        let outputs = Outputs::default();
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let outputs = Outputs::new(state.path());
         let id = outputs.create(dir.path().join("out.mp4"), false);
         let draft = outputs.draft(&id).unwrap();
         outputs.discard(&id);
@@ -272,12 +336,35 @@ mod tests {
 
     #[test]
     fn exports_of_the_same_name_line_up() {
-        let dir = tempfile::tempdir().unwrap();
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = dir.path().join("Renders");
-        let outputs = Outputs::default();
+        let outputs = Outputs::new(state.path());
         for _ in 0..3 {
             outputs.draft_in(&folder, "My/cut", "mov").unwrap().commit().unwrap();
         }
         assert_eq!(names(&folder), ["My-cut (2).mov", "My-cut (3).mov", "My-cut.mov"]);
+    }
+
+    #[test]
+    fn what_a_kill_leaves_behind_goes_at_the_next_start() {
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = dir.path().join("Renders");
+        let outputs = Outputs::new(state.path());
+        let killed = outputs.draft_in(&folder, "Film", "mov").unwrap();
+        outputs.draft_in(&folder, "Whole", "mov").unwrap().commit().unwrap();
+        std::mem::forget(killed);
+        // Neither someone else's file, nor one a record was made to name.
+        std::fs::write(folder.join(".theirs.part"), b"x").unwrap();
+        let lie = serde_json::to_vec(&folder.join("Whole.mov")).unwrap();
+        std::fs::write(state.path().join("drafts/lie"), lie).unwrap();
+        // A drive that is not there today keeps its record.
+        let away = dir.path().join("away/.Film.mov.0.part");
+        let away = serde_json::to_vec(&away).unwrap();
+        std::fs::write(state.path().join("drafts/away"), away).unwrap();
+        assert_eq!(names(&folder).len(), 3);
+
+        purge(state.path());
+        assert_eq!(names(&folder), [".theirs.part", "Whole.mov"]);
+        assert_eq!(names(&state.path().join("drafts")), ["away"]);
     }
 }

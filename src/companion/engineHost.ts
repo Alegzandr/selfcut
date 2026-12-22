@@ -1,6 +1,7 @@
 import i18n from '../i18n';
 import { APP_VERSION } from '../app/config';
 import { warmMediabunny } from '../media/mediabunnyModule';
+import { connectionTo } from './connection';
 import { openSession } from './session';
 
 /**
@@ -29,7 +30,7 @@ export async function startEngine(): Promise<void> {
   if (!response.ok) throw new Error(`The Companion refused the engine: ${response.status}`);
   const { token } = (await response.json()) as { token: string };
   await openSession({
-    connection: { baseUrl, token },
+    connection: connectionTo(baseUrl, token),
     role: 'engine',
     access: 'edit',
     appVersion: APP_VERSION,

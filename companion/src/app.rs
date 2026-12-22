@@ -1,13 +1,13 @@
 use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::agent;
-use crate::auth::Auth;
+use crate::auth::{Auth, Owner};
 use crate::config::{Config, VERSION};
 use crate::convert::Converts;
 use crate::encode::Encodes;
@@ -19,7 +19,7 @@ use crate::hub::{CredentialId, Hub};
 use crate::media::Media;
 use crate::outputs::Outputs;
 use crate::update::Updates;
-use crate::util::{private_dir, random_token};
+use crate::util::{lock, private_dir, random_token};
 use crate::{install, log, platform};
 
 /// Everything shared, cheap to clone.
@@ -41,6 +41,7 @@ pub struct Shared {
     pub encodes: Encodes,
     pub converts: Converts,
     pub updates: Updates,
+    pub presence: Presence,
     /// What an agent process has to present. New at every start.
     pub secret: String,
     exit: watch::Sender<Option<Exit>>,
@@ -69,7 +70,7 @@ impl App {
         let secret = random_token();
         let hub = Hub::default();
         let activity = Activity::default();
-        let outputs = Outputs::default();
+        let outputs = Outputs::new(&config.state_dir);
         let files = Files::new(&config);
         let ffmpeg = Ffmpeg::new(&config);
         let auth = Auth::new(&config.state_dir, &secret, config.pair_wait);
@@ -80,6 +81,7 @@ impl App {
             converts: Converts::new(&config, ffmpeg.clone(), activity.clone()),
             agent: agent::State::default(),
             updates: Updates::default(),
+            presence: Presence::default(),
             exit: watch::channel(None).0,
             hub,
             files,
@@ -129,15 +131,16 @@ impl App {
         }
     }
 
-    /// The page behind a credential is gone, or no longer welcome.
-    pub fn drop_work_of(&self, credential: CredentialId) {
-        self.encodes.abort_credential(credential);
-        self.converts.cancel_credential(credential);
+    /// The page is gone. The other tabs of its browser are not.
+    pub fn drop_work_of(&self, owner: &Owner) {
+        self.encodes.abort_of(|known| known == owner);
+        self.converts.cancel_of(|known| known == owner);
     }
 
     pub fn revoke(&self, credential: CredentialId) {
         self.hub.remove_credential(credential);
-        self.drop_work_of(credential);
+        self.encodes.abort_of(|known| known.credential == credential);
+        self.converts.cancel_of(|known| known.credential == credential);
     }
 
     pub fn forget_browsers(&self) {
@@ -181,6 +184,32 @@ impl App {
         let folder = &self.config.renders_dir;
         let _ = std::fs::create_dir_all(folder);
         folder.clone()
+    }
+}
+
+/// The pages with a WebSocket open. One that reconnects has two for a moment.
+#[derive(Clone, Default)]
+pub struct Presence(Arc<Mutex<Vec<Owner>>>);
+
+pub struct Present(Presence, Owner);
+
+impl Presence {
+    pub fn enter(&self, owner: Owner) -> Present {
+        lock(&self.0).push(owner.clone());
+        Present(self.clone(), owner)
+    }
+
+    pub fn has(&self, owner: &Owner) -> bool {
+        lock(&self.0).contains(owner)
+    }
+}
+
+impl Drop for Present {
+    fn drop(&mut self) {
+        let mut present = lock(&self.0.0);
+        if let Some(at) = present.iter().position(|owner| *owner == self.1) {
+            present.swap_remove(at);
+        }
     }
 }
 

@@ -13,6 +13,11 @@ pub fn executable(home: &Path) -> PathBuf {
     home.join(".local/bin/selfcut-companion")
 }
 
+/// What `put` replaces.
+pub fn target(home: &Path) -> PathBuf {
+    executable(home)
+}
+
 fn data(home: &Path) -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

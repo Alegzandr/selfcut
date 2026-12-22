@@ -61,7 +61,17 @@ jobs:
           SIGNING_KEY: ${{ secrets.COMPANION_SIGNING_KEY }}
         run: |
           set -o pipefail
-          if [ -z "$SIGNING_KEY" ]; then exit 0; fi
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning title=Unsigned release::COMPANION_SIGNING_KEY is not set. Installed Companions will trust any release published in this repository."
+            {
+              echo "> [!WARNING]"
+              echo "> **This release is not signed.** The secret \`COMPANION_SIGNING_KEY\` is not set, so"
+              echo "> installed Companions rely on the checksums GitHub publishes alone: whoever can"
+              echo "> publish a release here can update them. \`.github/workflows/companion.yml\` says how to"
+              echo "> make a key."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # The last 32 bytes of the encoded public key are the key itself.
           public=$(openssl pkey -in <(printf '%s\n' "$SIGNING_KEY") -pubout -outform DER | tail -c 32 | base64 -w 0)
           echo "public=$public" >>"$GITHUB_OUTPUT"
@@ -143,6 +153,8 @@ jobs:
           "out/$ASSET" --no-tray doctor | tee doctor.txt
           # The engine is what makes agents work with no tab open.
           grep -q 'editor *embedded' doctor.txt
+          # What an installed one asks of it before it updates.
+          "out/$ASSET" self-test
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.asset }}

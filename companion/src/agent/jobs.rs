@@ -68,6 +68,13 @@ pub struct Render {
     pub path: PathBuf,
 }
 
+pub fn unknown(id: &str) -> ApiError {
+    ApiError::not_found(format!(
+        "No job is called \"{id}\". list_jobs has the ones since the Companion started; renders do \
+         not survive a restart of it."
+    ))
+}
+
 pub fn new_id() -> String {
     format!("render-{}", &random_id()[..6])
 }
@@ -108,12 +115,7 @@ impl Jobs {
     }
 
     fn find(&self, id: &str) -> Result<Job> {
-        self.jobs().iter().find(|job| job.id == id).cloned().ok_or_else(|| {
-            ApiError::not_found(format!(
-                "No job is called \"{id}\". list_jobs has the ones since the Companion started; \
-                 renders do not survive a restart of it."
-            ))
-        })
+        self.jobs().iter().find(|job| job.id == id).cloned().ok_or_else(|| unknown(id))
     }
 
     /// Status of a job, once it ended or once `patience` ran out.

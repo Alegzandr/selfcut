@@ -25,6 +25,7 @@ pub struct Instance {
 pub struct Lock {
     _file: File,
     record: PathBuf,
+    holder: PathBuf,
 }
 
 fn lock_file(state_dir: &Path) -> io::Result<File> {
@@ -35,6 +36,19 @@ fn record(state_dir: &Path) -> PathBuf {
     state_dir.join("instance.json")
 }
 
+/// Not in the lock itself, which nobody else can read on Windows.
+fn holder_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("pid")
+}
+
+/// The process that has the lock, also when it does not get to answer.
+pub fn holder(state_dir: &Path) -> Option<u32> {
+    if !is_running(state_dir) {
+        return None;
+    }
+    std::fs::read_to_string(holder_file(state_dir)).ok()?.parse().ok()
+}
+
 /// `None` when another Companion is running.
 pub fn acquire(state_dir: &Path) -> io::Result<Option<Lock>> {
     let file = lock_file(state_dir)?;
@@ -42,7 +56,9 @@ pub fn acquire(state_dir: &Path) -> io::Result<Option<Lock>> {
         Ok(()) => {
             let record = record(state_dir);
             let _ = std::fs::remove_file(&record);
-            Ok(Some(Lock { _file: file, record }))
+            let holder = holder_file(state_dir);
+            write_private(&holder, std::process::id().to_string().as_bytes())?;
+            Ok(Some(Lock { _file: file, record, holder }))
         }
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(err)) => Err(err),
@@ -72,6 +88,7 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.record);
+        let _ = std::fs::remove_file(&self.holder);
     }
 }
 
@@ -86,6 +103,7 @@ mod tests {
         let lock = acquire(dir.path()).unwrap().unwrap();
         assert!(acquire(dir.path()).unwrap().is_none());
         assert!(find(dir.path()).is_none());
+        assert_eq!(holder(dir.path()), Some(std::process::id()));
         let instance = Instance { port: 5, secret: "s".into(), version: "1.0.0".into(), pid: 1 };
         lock.publish(&instance).unwrap();
         assert_eq!(find(dir.path()).unwrap().port, 5);

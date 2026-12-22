@@ -78,7 +78,9 @@ Il ne démarre pas avec votre ordinateur.
 
 ## Les mises à jour
 
-Elles se font toutes seules, sans fenêtre ni question. Le Companion attend que personne ne s'en serve pour redémarrer.
+Elles se font toutes seules, sans fenêtre ni question. Le Companion attend que personne ne s'en serve pour redémarrer. Si une nouvelle version ne démarre pas, la précédente revient d'elle-même.
+
+Vous pouvez aussi l'installer de nouveau par-dessus l'ancienne. Si un export est en cours, l'installation l'attend une minute au plus, puis laisse l'ancienne version en place : recommencez une fois l'export fini.
 
 ## S'il s'arrête
 
@@ -135,4 +137,4 @@ Chrome et Edge. Safari n'autorise pas un site à joindre une application de votr
 ~/.local/bin/selfcut-companion uninstall
 ```
 
-Vos exports et vos projets restent.
+Vos exports et vos projets restent. Les copies gardées avant qu'un agent ne modifie un fichier de projet aussi : voyez [récupérer un projet](../troubleshooting/).

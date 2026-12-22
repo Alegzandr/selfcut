@@ -47,7 +47,7 @@ jobs:
       # Without the specs that need ffmpeg, which these runners do not have and
       # which runs the same everywhere. `system` installs the Companion for
       # real, and removes it.
-      - run: cargo test --manifest-path companion/Cargo.toml --locked --lib --test access --test system -- --include-ignored
+      - run: cargo test --manifest-path companion/Cargo.toml --locked --lib --test access --test installers --test system -- --include-ignored
 
   companion-e2e:
     # The real binary, an MCP client and the editor in its headless browser.

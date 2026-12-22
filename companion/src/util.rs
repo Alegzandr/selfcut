@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -57,6 +58,21 @@ pub fn sha256(data: impl AsRef<[u8]>) -> Hash {
 /// length nor the first wrong byte shows in how long the answer takes.
 pub fn same(a: &Hash, b: &Hash) -> bool {
     a.ct_eq(b).into()
+}
+
+/// HMAC-SHA-256 over lines, each of which is known not to contain another.
+pub fn sign(key: &Hash, lines: &[&str]) -> Hash {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any length will do");
+    mac.update(lines.join("\n").as_bytes());
+    mac.finalize().into_bytes().into()
+}
+
+pub fn base64url(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub fn unbase64url(text: &str) -> Option<Hash> {
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
 }
 
 pub fn now_ms() -> i64 {

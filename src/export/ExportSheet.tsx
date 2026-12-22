@@ -451,13 +451,21 @@ export function ExportSheet() {
         },
       );
       handleRef.current = handle;
-      return handle.promise.catch((err: unknown) => {
-        if (!(err instanceof CompanionError)) throw err;
+      // Stopped with the connection rather than at the next frame that fails to
+      // go: who answers on that port from here on is anyone's guess.
+      let lost = false;
+      const stopWatching = useCompanion.subscribe((s) => {
+        if (s.connection === connection || lost) return;
+        lost = true;
+        handle.cancel();
+      });
+      return handle.promise.finally(stopWatching).catch((err: unknown) => {
         // Back to the browser's own formats: the one just picked is gone.
-        if (err.code === 'unreachable') {
+        if (lost || (err instanceof CompanionError && err.code === 'unreachable')) {
           setNativeId(null);
           throw new Error(t('export.native.lost'), { cause: err });
         }
+        if (!(err instanceof CompanionError)) throw err;
         throw new Error(t('export.native.failed', { detail: err.message }), { cause: err });
       });
     };

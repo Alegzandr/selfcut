@@ -1,0 +1,32 @@
+[
+  {
+    "secret": "0cFrtPMMHPvSeQzFJUlvMH3eKvUVTxjiZBFMVFlpptU",
+    "port": 47811,
+    "nonce": "Nwpl-yGGKQ1r5Faar4B63K2-VcqsaM9mNXWgv085TVk",
+    "token": "4ZawH5vZWAkxA3Nz6gP5hex1pRJmfFlp9-PsJoWuDh4",
+    "id": "2sy_fEFGLDvj4eptMPgMOxTbmxo1xaFlqSHRFewp6U4",
+    "pairClient": "5EieqwHvTUiYBFezJKqeG4AxSFSgVBtfSJz8EynpKVo",
+    "pairServer": "k2cHHvFVDtOi3kcEsU_KuqXOgddapmleiZeqwkex0z0",
+    "prove": "20Q0S1njLTcVlkAq_FwuNub0029DkXcIU744wT2uL5I"
+  },
+  {
+    "secret": "XrB3dgfxY3Dz9z4PHjdV9Y1mhgBhDVg3_CJ8ZIoU-AI",
+    "port": 47812,
+    "nonce": "rRSf7n_ue19DWTuYaENt13yigvJxLvCbm5N3Tqmp9As",
+    "token": "KJJlLNGRPeS0JuHaVzPp7gTBqJCO6npHbz5tYJAR7QU",
+    "id": "JkgCn2jLoDT15AlwrFuasPJOr_9kr5cJr9jyAirXbHo",
+    "pairClient": "-mDQ3Zv65Gsxl7O5IcqAmfWxL_K50VN1sK-kO0j0HH0",
+    "pairServer": "-ZAgk0RRRZf06RwHBWEmMu6DBe-C2YXiom5GQa1NSl8",
+    "prove": "_hh5mdgT5kvvse-ZwcCu-9lTX_Vm4K2r2AymxBKQjbM"
+  },
+  {
+    "secret": "Y9aQxqymcckYGgvlTaMGqvvAZwRhXzkN05FwSCZov_0",
+    "port": 47813,
+    "nonce": "t90XfGlSGcXFfIxCVHvc1nU3m3Q13J-xmJVhePJVh4k",
+    "token": "m124Of5ezXI0jpgFt4eeKxPE8KZ_R_Iqdtw_QkLKles",
+    "id": "mGO8hSGAXxNNNg9Go-G3KnxeAn-kYqZl0Ay2WI6xpbU",
+    "pairClient": "UsYiAERjJ-zYxMRCCFbmnghbbj-nkhHW9FI5rqcwERA",
+    "pairServer": "FjOwmJxKibmdeeNzbdLA9s0s9ptrc9X36XzLPP71QoI",
+    "prove": "oxHrveqqcXI-K_qLNjIUTpv9h1fDhQC4dh4wQ4lo-BA"
+  }
+]

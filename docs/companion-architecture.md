@@ -37,7 +37,8 @@ edit, a preview frame or a render is the same whoever asked for it.
   (tray) icon and its menu are the whole interface.
 - `selfcut-companion` runs the tray app and the server. A second launch hands
   its arguments to the running instance and exits.
-- `selfcut-companion <selfcut://...>` is what the OS runs for a link.
+- `selfcut-companion <selfcut://...>` is what the OS runs for a link. The link
+  comes alone: with any option or command next to it, nothing runs.
 - `selfcut-companion mcp` is the stdio MCP server an agent spawns. It starts the
   tray app when it is not running, then forwards to it.
 - `install`, `uninstall`, `status`, `doctor`, `update`, `quit` are support
@@ -46,11 +47,24 @@ edit, a preview frame or a render is the same whoever asked for it.
 **Install** is silent: run from anywhere, the binary copies itself to the
 per-user application folder, registers `selfcut://`, starts from there. No
 administrator rights, no wizard. It does not start at login: the editor or an
-agent starts it when it is wanted.
+agent starts it when it is wanted. Over a running Companion that is exporting or
+converting, it waits up to a minute, then gives up and says so.
+
+**Uninstall** removes the app, its registration and its private state, except
+the `backups` folder: those copies of projects exist nowhere else.
 
 **Updates** are silent: the release published by CI on GitHub is checked at
 start and every 12 hours, downloaded, verified, swapped in, and picked up when
 the app is idle (no tab, no engine, no job, no agent) or at the next start.
+
+Before the swap the new version runs its own `self-test`: it serves on a free
+port with a scratch state, answers, and has the editor in it. Then it is on
+trial. The version before is kept in the state folder (`previous`), and
+`update.json` counts the starts of the new one. The trial ends well after 30 s of
+running and answering, or when it quits because it was asked to. It ends badly
+when the version before, which waits for it, gets no answer within a minute, or
+at the third start that did not last. The version before then takes its place
+back, and that release is not installed again.
 
 **Releases** are made by `.github/workflows/companion.yml`: a version in
 `companion/Cargo.toml` that has no release yet is built for the five targets and
@@ -91,8 +105,10 @@ the other side, before the other has proved itself. Everything below is
 HMAC-SHA-256, in unpadded base64url, over lines joined by `\n`:
 
 - `K` = SHA-256 of the shared secret (the pairing code, the page token or the
-  agent secret). It is what the Companion stores for a page token.
-- `id(K)` = SHA-256 of `selfcut-id` followed by the bytes of `K`, in base64url.
+  agent secret), taken over the UTF-8 text of the secret as it travels, not over
+  the bytes that text decodes to. Its 32 raw bytes are the HMAC key. It is what
+  the Companion stores for a page token.
+- `id(K)` = SHA-256 of `selfcut-id` followed by the 32 bytes of `K`, in base64url.
   It says which secret is meant and opens nothing.
 - `nonce` = 32 random bytes in base64url, new for every request.
 - `port` = the port the page connected to, and the one the Companion listens on.
@@ -110,6 +126,24 @@ drops an answer whose proof is wrong.
 does so once per connection it opens, and again whenever it has lost it. `404
 unknown` means the pairing is not known there. The `mcp` process does the same
 with the agent secret.
+
+`companion/schema/proofs.json` holds worked examples. The tests on both sides
+check against them.
+
+### The page id
+
+The tabs of a browser share one token, so a token does not say which of them is
+asking. Every page picks a random id when it loads (1 to 64 characters of
+`A-Za-z0-9_-`), keeps it for as long as it lives, its WebSocket reconnecting
+included, and sends it as `X-Session` with every authenticated request,
+`POST /v1/session` too.
+
+An encode or a conversion belongs to the token and the page id it was started
+with. Five seconds after the last WebSocket of that pair closed, unless the page
+is back by then, what it started is stopped and its partial files are removed.
+A reloaded page has a new id: what it had running before ends the same way. The
+id is no credential. It opens nothing, and only ever reaches jobs started with
+the same token.
 
 ## Security model
 
@@ -185,7 +219,7 @@ JSON unless said otherwise. Errors: status >= 400 and
 | `GET /v1/agent/tools` | A | `{tools, instructions}` in MCP shape |
 | `POST /v1/agent/call` `{tool, arguments, client:{id,name}}` | A | NDJSON stream, below |
 | `POST /v1/control/link` `{url}` | A | a `selfcut://` link from a second launch |
-| `POST /v1/control/quit` | A | |
+| `POST /v1/control/quit` `{ifIdle?}` | A | with `ifIdle`, `409 busy` while an export, a conversion or a call runs |
 | `GET /app/`, `/assets/`, ... | none | the embedded editor, with COOP/COEP/CORP |
 
 ```ts

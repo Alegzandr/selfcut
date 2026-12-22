@@ -11,11 +11,12 @@ use tokio::sync::mpsc;
 use super::jobs::{self, Render, Status};
 use super::projects::{self, Opened, Request, blocking, missing_from};
 use super::schema::{CATALOG, validate};
+use super::scope::Scope;
 use super::state::{self, Live, Target};
 use super::{AgentCall, document};
 use crate::app::App;
 use crate::error::{ApiError, Result};
-use crate::files::clean_name;
+use crate::files::{canonical, clean_name, file_exists};
 use crate::hub::{Access, AgentInfo, CommandImage, CommandResult, PageId, Progress};
 use crate::log::timestamp;
 use crate::media::MediaItem;
@@ -26,6 +27,8 @@ const DEFAULT_WAIT: u64 = 25;
 const LISTED: usize = 500;
 const VISITED: usize = 20_000;
 const DEPTH: usize = 4;
+/// Serializing takes an instant. A tab that does not is asleep or gone.
+const TAB_PATIENCE: Duration = Duration::from_secs(10);
 
 /// What a tool answers when it worked.
 #[derive(Default)]
@@ -45,6 +48,7 @@ impl From<Value> for Reply {
 
 struct Call<'a> {
     app: &'a App,
+    scope: Scope,
     agent: &'a AgentInfo,
     progress: mpsc::UnboundedSender<Progress>,
 }
@@ -54,33 +58,40 @@ pub async fn run(
     request: AgentCall,
     progress: mpsc::UnboundedSender<Progress>,
 ) -> Result<Reply> {
-    let AgentCall { tool, arguments, client } = request;
-    let call = Call { app, agent: &client, progress };
-    if let Some(engine) = CATALOG.engine_tool(&tool) {
-        return call.engine_tool(&tool, engine.read_only, arguments).await;
-    }
-    let Some(definition) = CATALOG.companion_tool(&tool) else {
-        return Err(ApiError::new(
-            "unknown_tool",
-            format!("Unknown tool \"{tool}\". The tools are: {}.", CATALOG.names().join(", ")),
-        ));
-    };
-    let arguments = validate(definition, arguments)?;
-    match tool.as_str() {
-        "companion_status" => call.companion_status().await,
-        "list_projects" => call.list_projects().await,
-        "create_project" => call.create_project(parse(arguments)?).await,
-        "open_project" => call.open_project(parse(arguments)?).await,
-        "close_project" => call.close_project(parse(arguments)?).await,
-        "save_project_as" => call.save_project_as(parse(arguments)?).await,
-        "list_media" => call.list_media(parse(arguments)?).await,
-        "import_media" => call.import_media(parse(arguments)?).await,
-        "relink_media" => call.relink_media(parse(arguments)?).await,
-        "render_project" => call.render_project(parse(arguments)?).await,
-        "get_job" => call.get_job(parse(arguments)?).await,
-        "cancel_job" => call.cancel_job(parse(arguments)?).await,
-        "list_jobs" => Ok(json!({ "jobs": call.jobs().list() }).into()),
-        _ => Err(ApiError::internal(format!("{tool} is listed but not implemented."))),
+    let AgentCall { tool, arguments, client, roots } = request;
+    let call = Call { app, scope: Scope::new(app, roots)?, agent: &client, progress };
+    call.run(&tool, arguments).await.map_err(|error| call.spare_the_job(error))
+}
+
+impl Call<'_> {
+    async fn run(&self, tool: &str, arguments: Value) -> Result<Reply> {
+        let call = self;
+        if let Some(engine) = CATALOG.engine_tool(tool) {
+            return call.engine_tool(tool, engine.read_only, arguments).await;
+        }
+        let Some(definition) = CATALOG.companion_tool(tool) else {
+            return Err(ApiError::new(
+                "unknown_tool",
+                format!("Unknown tool \"{tool}\". The tools are: {}.", CATALOG.names().join(", ")),
+            ));
+        };
+        let arguments = validate(definition, arguments)?;
+        match tool {
+            "companion_status" => call.companion_status().await,
+            "list_projects" => call.list_projects().await,
+            "create_project" => call.create_project(parse(arguments)?).await,
+            "open_project" => call.open_project(parse(arguments)?).await,
+            "close_project" => call.close_project(parse(arguments)?).await,
+            "save_project_as" => call.save_project_as(parse(arguments)?).await,
+            "list_media" => call.list_media(parse(arguments)?).await,
+            "import_media" => call.import_media(parse(arguments)?).await,
+            "relink_media" => call.relink_media(parse(arguments)?).await,
+            "render_project" => call.render_project(parse(arguments)?).await,
+            "get_job" => call.get_job(parse(arguments)?).await,
+            "cancel_job" => call.cancel_job(parse(arguments)?).await,
+            "list_jobs" => Ok(json!({ "jobs": call.visible_jobs() }).into()),
+            _ => Err(ApiError::internal(format!("{tool} is listed but not implemented."))),
+        }
     }
 }
 
@@ -172,7 +183,32 @@ impl Call<'_> {
     }
 
     fn resolve(&self, project: Option<&str>) -> Result<Target> {
-        self.app.agent.resolve(self.app, &self.agent.id, project)
+        self.app.agent.resolve(self.app, &self.scope, &self.agent.id, project)
+    }
+
+    /// The renders this agent may know of: those that go to its folders.
+    fn visible_jobs(&self) -> Vec<Status> {
+        let mut jobs = self.jobs().list();
+        jobs.retain(|job| self.scope.covers(&job.path));
+        jobs
+    }
+
+    fn sees_job(&self, id: &str) -> bool {
+        self.visible_jobs().iter().any(|job| job.job_id == id)
+    }
+
+    /// The render of an agent with other folders is in the way, and there is no
+    /// use in sending this one after a job it cannot follow.
+    fn spare_the_job(&self, error: ApiError) -> ApiError {
+        let job = error.details.as_ref().and_then(|details| details["job_id"].as_str());
+        if error.code != "render_running" || job.is_none_or(|job| self.sees_job(job)) {
+            return error;
+        }
+        ApiError::new(
+            "render_running",
+            "Another agent is rendering in the background editor. Try again in a minute.",
+        )
+        .status(409)
     }
 
     async fn engine_tool(&self, name: &str, read_only: bool, arguments: Value) -> Result<Reply> {
@@ -218,7 +254,8 @@ impl Call<'_> {
             }
             Target::Disk(id) => {
                 let request = Request { method, params, writes };
-                let outcome = self.projects().run(self.app, id, request, &self.progress).await?;
+                let outcome =
+                    self.projects().run(self.app, &self.scope, id, request, &self.progress).await?;
                 (outcome.result, outcome.notes)
             }
         };
@@ -228,9 +265,9 @@ impl Call<'_> {
     async fn companion_status(&self) -> Result<Reply> {
         let status = self.app.status().await;
         let browser = self.app.engine.browser();
-        let config = &self.app.config;
+        let scope = &self.scope;
         let running =
-            self.jobs().list().into_iter().filter(|job| job.state == jobs::State::Running);
+            self.visible_jobs().into_iter().filter(|job| job.state == jobs::State::Running);
         let mut notes = Vec::new();
         if browser.is_none() {
             notes.push(
@@ -252,8 +289,8 @@ impl Call<'_> {
             "projects_without_a_tab": { "available": browser.is_some(), "browser": browser },
             "ffmpeg": status["ffmpeg"],
             "native_formats": status["formats"],
-            "folders": { "projects": config.projects_dir, "renders": config.renders_dir },
-            "allowed_folders": self.app.files.roots(),
+            "folders": { "projects": scope.projects_dir, "renders": scope.renders_dir },
+            "allowed_folders": scope.files.roots(),
             "running_jobs": running.collect::<Vec<_>>(),
         });
         Ok(Reply { data, notes, ..Reply::default() })
@@ -295,12 +332,13 @@ impl Call<'_> {
             let current = self.is_current(&Target::Disk(open.id.clone()));
             json!({ "id": open.id, "path": open.path, "current": current })
         };
-        self.projects().list().into_iter().map(describe).collect()
+        self.projects().list(&self.scope).into_iter().map(describe).collect()
     }
 
     async fn list_projects(&self) -> Result<Reply> {
-        let dir = self.app.config.projects_dir.clone();
-        let open: Vec<_> = self.projects().list().into_iter().map(|open| open.path).collect();
+        let dir = self.scope.projects_dir.clone();
+        let open: Vec<_> =
+            self.projects().list(&self.scope).into_iter().map(|open| open.path).collect();
         let folder = dir.clone();
         let files = blocking(move || {
             let mut files = Vec::new();
@@ -329,7 +367,7 @@ impl Call<'_> {
         let path = match args.path {
             Some(path) => {
                 must_be_project(&path)?;
-                self.app.files.write_path(&path, false).map_err(|error| {
+                self.destination(&path, false).await.map_err(|error| {
                     if error.code != "file_exists" {
                         return error;
                     }
@@ -339,21 +377,23 @@ impl Call<'_> {
                 })?
             }
             None => {
-                let dir = &self.app.config.projects_dir;
+                let dir = &self.scope.projects_dir;
                 let stem = clean_name(&args.name);
                 self.new_path(&document::free_name(dir, &stem, document::EXTENSION))?
             }
         };
         let shape = args.aspect_ratio.as_deref().unwrap_or("16:9");
-        let opened =
-            self.projects().create(self.app, path, args.name.trim(), shape, &self.progress).await?;
+        let opened = self
+            .projects()
+            .create(self.app, &self.scope, path, args.name.trim(), shape, &self.progress)
+            .await?;
         Ok(self.opened(opened))
     }
 
     async fn open_project(&self, args: OpenProject) -> Result<Reply> {
         must_be_project(&args.path)?;
-        let path = self.app.files.read_path(&args.path)?;
-        let opened = self.projects().open(self.app, path, &self.progress).await?;
+        let path = self.scope.files.read_path(&args.path)?;
+        let opened = self.projects().open(self.app, &self.scope, path, &self.progress).await?;
         let shown = state::in_a_tab(self.app, &opened.document_id);
         let mut reply = self.opened(opened);
         if shown {
@@ -401,7 +441,7 @@ impl Call<'_> {
     async fn save_project_as(&self, args: SaveProjectAs) -> Result<Reply> {
         must_be_project(&args.path)?;
         let target = self.resolve(args.project.as_deref())?;
-        let path = self.app.files.write_path(&args.path, args.overwrite)?;
+        let path = self.destination(&args.path, args.overwrite).await?;
         if let Some(open) = self.projects().opened_from(&path) {
             return Err(ApiError::new(
                 "project_open",
@@ -414,7 +454,9 @@ impl Call<'_> {
             .status(409));
         }
         let (text, notes) = match &target {
-            Target::Disk(id) => self.projects().serialize(self.app, id, &self.progress).await?,
+            Target::Disk(id) => {
+                self.projects().serialize(self.app, &self.scope, id, &self.progress).await?
+            }
             Target::Live(live) => {
                 let page = allowed(self.app, live, false)?;
                 let answer = self.app.hub.request(page, "project.serialize", json!({}), None).await;
@@ -422,16 +464,16 @@ impl Call<'_> {
                 (projects::document_of(&answer)?, Vec::new())
             }
         };
-        let missing = missing_from(self.app, &path, &text);
         let backups = self.app.config.state_dir.join("backups");
-        let (file, replace) = (path.clone(), args.overwrite);
-        blocking(move || {
+        let (file, replace, scope) = (path.clone(), args.overwrite, self.scope.clone());
+        let missing = blocking(move || {
             let written = if replace && file.exists() {
                 document::back_up(&backups, &file).and_then(|_| document::replace(&file, &text))
             } else {
                 document::create(&file, &text)
             };
-            written.map_err(|err| cannot_write(&file, &err))
+            written.map_err(|err| cannot_write(&file, &err))?;
+            Ok(missing_from(&scope, &file, &text))
         })
         .await?;
         if let Target::Disk(id) = &target {
@@ -455,14 +497,14 @@ impl Call<'_> {
     }
 
     async fn list_media(&self, args: ListMedia) -> Result<Reply> {
-        let root = self.app.files.read_path(&args.directory)?;
+        let root = self.scope.files.read_path(&args.directory)?;
         if !root.is_dir() {
             return Err(ApiError::new(
                 "not_a_directory",
                 "`directory` is a file. Pass its folder.",
             ));
         }
-        let files = self.app.files.clone();
+        let files = self.scope.files.clone();
         let depth = if args.recursive { DEPTH } else { 0 };
         blocking(move || {
             let mut listed = Vec::new();
@@ -546,7 +588,7 @@ impl Call<'_> {
 
     /// A file the editor may import, made available to it.
     fn source(&self, path: &str) -> Result<MediaItem> {
-        let path = self.app.files.read_path(path)?;
+        let path = self.scope.files.read_path(path)?;
         if path.is_dir() {
             return Err(ApiError::new(
                 "is_a_directory",
@@ -559,7 +601,14 @@ impl Call<'_> {
                 "This is a project, not a media file. Use open_project.",
             ));
         }
-        self.app.media.register(&path)
+        if self.renders_to(&path) {
+            return Err(ApiError::new(
+                "render_running",
+                "A render is about to replace this file. Wait for it to end.",
+            )
+            .status(409));
+        }
+        self.scope.media.register(&path)
     }
 
     async fn render_project(&self, args: RenderProject) -> Result<Reply> {
@@ -601,15 +650,11 @@ impl Call<'_> {
             params["normalize"] = json!(normalize);
         }
 
-        let promised = |path: &Path| {
-            let running = |job: &Status| job.state == jobs::State::Running && job.path == path;
-            self.jobs().list().iter().any(running)
-        };
         let path = match &args.path {
             Some(path) => {
                 must_end_with(path, &extension)?;
-                let path = self.app.files.write_path(path, args.overwrite)?;
-                if promised(&path) {
+                let path = self.destination(path, args.overwrite).await?;
+                if self.renders_to(&path) {
                     return Err(ApiError::new(
                         "render_running",
                         "Another render is already writing to this path. Pick another one.",
@@ -620,7 +665,8 @@ impl Call<'_> {
             }
             None => {
                 let stem = format!("{} {}", self.name_of(&target), clean_name(&label));
-                let dir = &self.app.config.renders_dir;
+                let dir = &self.scope.renders_dir;
+                let promised = |path: &Path| self.renders_to(path);
                 self.new_path(&document::free_name_unless(dir, &stem, &extension, promised))?
             }
         };
@@ -628,7 +674,9 @@ impl Call<'_> {
         let id = jobs::new_id();
         let (guard, notes) = match &target {
             Target::Disk(project) => {
-                self.projects().begin_render(self.app, project, &id, &self.progress).await?
+                self.projects()
+                    .begin_render(self.app, &self.scope, project, &id, &self.progress)
+                    .await?
             }
             Target::Live(live) => {
                 let page = allowed(self.app, live, false)?;
@@ -653,7 +701,9 @@ impl Call<'_> {
     /// the project's own shape.
     async fn house_preset(&self, target: &Target) -> Result<&'static str> {
         let text = match target {
-            Target::Disk(id) => self.projects().serialize(self.app, id, &self.progress).await?.0,
+            Target::Disk(id) => {
+                self.projects().serialize(self.app, &self.scope, id, &self.progress).await?.0
+            }
             Target::Live(live) => {
                 let page = allowed(self.app, live, false)?;
                 let answer = self.app.hub.request(page, "project.serialize", json!({}), None).await;
@@ -695,7 +745,7 @@ impl Call<'_> {
                 page.and_then(|page| page.project).map(|project| project.name)
             }
             Target::Disk(id) => {
-                let open = self.projects().list().into_iter().find(|open| open.id == *id);
+                let open = self.projects().all().into_iter().find(|open| open.id == *id);
                 open.and_then(|open| Some(open.path.file_stem()?.to_string_lossy().into_owned()))
             }
         };
@@ -707,16 +757,81 @@ impl Call<'_> {
     }
 
     async fn get_job(&self, args: JobCall) -> Result<Reply> {
+        self.may_see(&args.job_id)?;
         let status = self.wait(&args.job_id, args.wait_seconds.unwrap_or(0.0)).await?;
         job_reply(status, Vec::new())
     }
 
     async fn cancel_job(&self, args: JobCall) -> Result<Reply> {
+        self.may_see(&args.job_id)?;
         job_reply(self.jobs().cancel(&args.job_id).await?, Vec::new())
     }
 
+    fn may_see(&self, job: &str) -> Result<()> {
+        if self.sees_job(job) { Ok(()) } else { Err(jobs::unknown(job)) }
+    }
+
+    fn renders_to(&self, path: &Path) -> bool {
+        let jobs = self.jobs().list();
+        jobs.iter().any(|job| job.state == jobs::State::Running && job.path == path)
+    }
+
+    /// Under a name that is free, so there is nothing to replace.
     fn new_path(&self, path: &Path) -> Result<PathBuf> {
-        self.app.files.write_path(&path.to_string_lossy(), false)
+        self.scope.files.write_path(&path.to_string_lossy(), false)
+    }
+
+    /// Where a tool may write, for every path an agent chose. Replacing a file
+    /// takes `overwrite`, and footage is not replaced at all.
+    async fn destination(&self, path: &str, overwrite: bool) -> Result<PathBuf> {
+        let path = self.scope.files.write_path(path, true)?;
+        if !path.exists() {
+            return Ok(path);
+        }
+        // As the file is really called, where case does not count.
+        let path = canonical(&path).unwrap_or(path);
+        let documents = if overwrite { self.live_documents().await } else { Vec::new() };
+        let open: Vec<_> = self.projects().all().into_iter().map(|open| open.path).collect();
+        let (file, media) = (path.clone(), self.app.media.clone());
+        let used = blocking(move || {
+            if media.is_source(&file) {
+                return Ok(true);
+            }
+            if !overwrite {
+                return Ok(false);
+            }
+            let open = open.iter().filter_map(|project| document::read(project).ok());
+            Ok(open.chain(documents).any(|text| names(&text, &file)))
+        })
+        .await?;
+        if used {
+            return Err(ApiError::new(
+                "is_a_source",
+                format!(
+                    "{} is footage that a project uses, and SelfCut never replaces that, with \
+                     overwrite or without. Write to another path.",
+                    path.display()
+                ),
+            )
+            .status(409));
+        }
+        if overwrite { Ok(path) } else { Err(file_exists(&path)) }
+    }
+
+    /// The projects in the user's tabs. A file dropped on the editor comes
+    /// without its path, so these are the only trace of where it is in use.
+    async fn live_documents(&self) -> Vec<String> {
+        let mut documents = Vec::new();
+        for tab in state::tabs(self.app) {
+            if tab.access == Access::Off {
+                continue;
+            }
+            let asked = self.app.hub.request(tab.id, "project.serialize", json!({}), None);
+            if let Ok(Ok(answer)) = tokio::time::timeout(TAB_PATIENCE, asked).await {
+                documents.extend(projects::document_of(&answer));
+            }
+        }
+        documents
     }
 }
 
@@ -821,6 +936,17 @@ fn extension_of(path: &Path) -> String {
 
 fn is_project(path: &Path) -> bool {
     extension_of(path) == document::EXTENSION
+}
+
+/// Whether a project names this file as a source. By name and size, which is all
+/// it says of one, and by name alone where it does not know the size.
+fn names(project: &str, file: &Path) -> bool {
+    let Ok(outline) = document::outline(project) else { return false };
+    let size = file.metadata().map(|meta| meta.len()).unwrap_or_default();
+    let name = file.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    outline.sources.iter().any(|(_, source)| {
+        source.name.to_lowercase() == name && (source.size == size || source.size == 0)
+    })
 }
 
 /// How a file is presented. Whether it may be read is up to `Files`.

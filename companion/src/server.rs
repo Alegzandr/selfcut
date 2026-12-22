@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 
 use crate::agent::{self, AgentCall, AgentEvent};
 use crate::app::{App, Exit};
-use crate::auth::{Page, unauthorized};
+use crate::auth::{Page, PairRequest, unauthorized};
 use crate::config::{EDITOR_ORIGIN, PROTOCOL, VERSION};
 use crate::encode::{EncodeRequest, blocking, interrupted, save};
 use crate::error::{ApiError, Result};
@@ -40,7 +40,7 @@ const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const PING: Duration = Duration::from_secs(20);
 /// A page answers pings even while it works, so two missed ones mean gone.
 const SILENCE: Duration = Duration::from_secs(50);
-/// A page that reloads is back within this. Its exports are not given up on.
+/// A page whose connection broke is back within this. Its exports go on.
 const GRACE: Duration = Duration::from_secs(5);
 const CHUNK: usize = 256 * 1024;
 
@@ -63,6 +63,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/v1/hello", get(hello))
         .route("/v1/pair", post(pair).delete(unpair))
+        .route("/v1/prove", post(prove))
         .route("/v1/engine", post(enter_engine))
         .route("/v1/status", get(status))
         .route("/v1/session", post(session))
@@ -131,7 +132,7 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
             allow("access-control-allow-methods", "GET, POST, PUT, DELETE");
             allow(
                 "access-control-allow-headers",
-                "authorization, content-type, range, x-file-name",
+                "authorization, content-type, range, x-file-name, x-session",
             );
             allow("access-control-max-age", "600");
             if private_network {
@@ -214,9 +215,19 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn page(app: &App, headers: &HeaderMap) -> Result<Page> {
-    bearer(headers)
+    let mut page = bearer(headers)
         .and_then(|token| app.auth.page(token, origin(headers), &app.config.own_origins()))
-        .ok_or_else(unauthorized)
+        .ok_or_else(unauthorized)?;
+    // An older page sends none, and shares what it starts with its other tabs.
+    if let Some(session) = headers.get("x-session") {
+        let known = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_');
+        let session = session.to_str().unwrap_or_default();
+        if !(1..=64).contains(&session.len()) || !session.bytes().all(known) {
+            return Err(ApiError::new("invalid_request", "X-Session is not a page id."));
+        }
+        page.session = session.to_owned();
+    }
+    Ok(page)
 }
 
 /// Agent processes have no origin. A request that has one comes from a page,
@@ -248,16 +259,24 @@ async fn hello() -> Response {
 }
 
 async fn pair(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response> {
-    #[derive(Deserialize)]
-    struct Pair {
-        code: String,
-    }
     let origin = origin(&headers).ok_or_else(|| {
         ApiError::new("origin_missing", "Only a page in a browser can be paired.").status(403)
     })?;
-    let Pair { code } = read_json(body).await?;
-    let token = app.auth.pair(&code, origin).await?;
-    Ok(json_response(&json!({ "token": token })))
+    let request: PairRequest = read_json(body).await?;
+    let paired = app.auth.pair(&request, origin, app.config.port).await?;
+    Ok(json_response(&json!(paired)))
+}
+
+/// Asked before a page or an agent process hands over what it has.
+async fn prove(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response> {
+    #[derive(Deserialize)]
+    struct Prove {
+        id: String,
+        nonce: String,
+    }
+    let Prove { id, nonce } = read_json(body).await?;
+    let proof = app.auth.prove(&id, &nonce, origin(&headers), app.config.port)?;
+    Ok(json_response(&json!({ "proof": proof })))
 }
 
 async fn unpair(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
@@ -343,6 +362,8 @@ async fn talk(app: App, page: Page, mut socket: WebSocket) {
     }
     let hello = PageHello { role, access, app_version, project };
     let (id, mut outbox) = app.hub.attach(hello, page.credential);
+    let owner = page.owner();
+    let present = app.presence.enter(owner.clone());
     log!("page connected: {role:?}");
 
     let mut pings = tokio::time::interval(PING);
@@ -382,6 +403,7 @@ async fn talk(app: App, page: Page, mut socket: WebSocket) {
         }
     }
     app.hub.remove(id);
+    drop(present);
     log!("page disconnected: {role:?}");
     match closing {
         Some((code, reason)) => close(socket, code, reason).await,
@@ -390,8 +412,8 @@ async fn talk(app: App, page: Page, mut socket: WebSocket) {
     if role == Role::Tab {
         tokio::time::sleep(GRACE).await;
     }
-    if !app.hub.has_credential(page.credential) {
-        app.drop_work_of(page.credential);
+    if !app.presence.has(&owner) {
+        app.drop_work_of(&owner);
     }
 }
 
@@ -547,7 +569,7 @@ async fn reveal(State(app): State<App>, headers: HeaderMap, body: Body) -> Resul
 async fn encode(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response> {
     let page = page(&app, &headers)?;
     let request: EncodeRequest = read_json(body).await?;
-    let started = app.encodes.start(request, page.credential).await?;
+    let started = app.encodes.start(request, page.owner()).await?;
     Ok(json_response(&json!(started)))
 }
 
@@ -557,7 +579,7 @@ async fn encode_audio(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response> {
-    page(&app, &headers)?;
+    app.encodes.check(&id, &page(&app, &headers)?)?;
     app.encodes.audio(&id, body).await?;
     Ok(empty())
 }
@@ -569,7 +591,7 @@ async fn encode_frames(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response> {
-    page(&app, &headers)?;
+    app.encodes.check(&id, &page(&app, &headers)?)?;
     let index = query
         .as_deref()
         .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("index=")))
@@ -588,7 +610,7 @@ async fn encode_finish(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    page(&app, &headers)?;
+    app.encodes.check(&id, &page(&app, &headers)?)?;
     Ok(delivered(&app.encodes.finish(&id).await?))
 }
 
@@ -597,8 +619,10 @@ async fn encode_abort(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    page(&app, &headers)?;
-    app.encodes.abort(&id);
+    // Already over is what was asked for.
+    if app.encodes.check(&id, &page(&app, &headers)?).is_ok() {
+        app.encodes.abort(&id);
+    }
     Ok(empty())
 }
 
@@ -609,14 +633,14 @@ async fn convert_media(
 ) -> Result<Response> {
     let page = page(&app, &headers)?;
     let (path, item) = app.media.open(&id)?;
-    let id = app.converts.from_path(path, &item.name, page.credential).await?;
+    let id = app.converts.from_path(path, &item.name, page.owner()).await?;
     Ok(json_response(&json!({ "id": id })))
 }
 
 async fn convert_body(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response> {
     let page = page(&app, &headers)?;
     let name = headers.get("x-file-name").and_then(|name| name.to_str().ok()).unwrap_or("video");
-    let id = app.converts.from_body(body, &percent_decode(name), page.credential).await?;
+    let id = app.converts.from_body(body, &percent_decode(name), page.owner()).await?;
     Ok(json_response(&json!({ "id": id })))
 }
 
@@ -647,7 +671,7 @@ async fn convert_status(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    page(&app, &headers)?;
+    app.converts.check(&id, &page(&app, &headers)?)?;
     Ok(json_response(&json!(app.converts.status(&id)?)))
 }
 
@@ -656,7 +680,7 @@ async fn convert_file(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    page(&app, &headers)?;
+    app.converts.check(&id, &page(&app, &headers)?)?;
     let (path, _, job) = app.converts.file(&id)?;
     send_file(&path, &headers, job).await
 }
@@ -666,8 +690,9 @@ async fn convert_cancel(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    page(&app, &headers)?;
-    app.converts.cancel(&id);
+    if app.converts.check(&id, &page(&app, &headers)?).is_ok() {
+        app.converts.cancel(&id);
+    }
     Ok(empty())
 }
 
@@ -762,8 +787,18 @@ async fn control_link(State(app): State<App>, headers: HeaderMap, body: Body) ->
     Ok(empty())
 }
 
-async fn control_quit(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
+async fn control_quit(State(app): State<App>, headers: HeaderMap, body: Body) -> Result<Response> {
+    #[derive(Default, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Quit {
+        /// Not in the middle of an export, a conversion or a call.
+        if_idle: bool,
+    }
     agent(&app, &headers)?;
+    let Quit { if_idle } = read_json(body).await?;
+    if if_idle && app.activity.is_busy() {
+        return Err(ApiError::new("busy", "The Companion is working.").status(409));
+    }
     // After the answer is out.
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;

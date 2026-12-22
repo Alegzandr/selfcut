@@ -14,12 +14,12 @@ use tokio::sync::Semaphore;
 use tokio::task::AbortHandle;
 
 use crate::app::Activity;
+use crate::auth::{Owner, Page};
 use crate::config::Config;
 use crate::encode::{io_error, save};
 use crate::error::{ApiError, Result};
 use crate::ffmpeg::{Args, Ffmpeg, FormatId, NativeFormat, Video, command, tail};
 use crate::files::clean_name;
-use crate::hub::CredentialId;
 use crate::log;
 use crate::scratch::Scratch;
 use crate::util::{lock, random_id};
@@ -57,12 +57,13 @@ struct Inner {
     state_dir: PathBuf,
     ffmpeg: Ffmpeg,
     activity: Activity,
+    stall: Duration,
     turns: Arc<Semaphore>,
     jobs: Mutex<HashMap<String, Arc<Job>>>,
 }
 
 pub struct Job {
-    credential: CredentialId,
+    owner: Owner,
     scratch: Scratch,
     name: String,
     status: Mutex<Status>,
@@ -91,30 +92,21 @@ impl Converts {
             state_dir: config.state_dir.clone(),
             ffmpeg,
             activity,
+            stall: config.convert_stall,
             turns: Arc::new(Semaphore::new(PARALLEL)),
             jobs: Mutex::default(),
         }))
     }
 
     /// A file already on this machine.
-    pub async fn from_path(
-        &self,
-        path: PathBuf,
-        name: &str,
-        credential: CredentialId,
-    ) -> Result<String> {
+    pub async fn from_path(&self, path: PathBuf, name: &str, owner: Owner) -> Result<String> {
         self.0.ffmpeg.require().await?;
         let scratch = Scratch::new(&self.0.state_dir).map_err(io_error)?;
-        Ok(self.begin(path, name, scratch, credential))
+        Ok(self.begin(path, name, scratch, owner))
     }
 
     /// A file only the browser has.
-    pub async fn from_body(
-        &self,
-        body: Body,
-        name: &str,
-        credential: CredentialId,
-    ) -> Result<String> {
+    pub async fn from_body(&self, body: Body, name: &str, owner: Owner) -> Result<String> {
         self.0.ffmpeg.require().await?;
         let _busy = self.0.activity.begin();
         let scratch = Scratch::new(&self.0.state_dir).map_err(io_error)?;
@@ -122,19 +114,13 @@ impl Converts {
         if save(body, &source).await? == 0 {
             return Err(ApiError::new("empty_file", "The file is empty."));
         }
-        Ok(self.begin(source, name, scratch, credential))
+        Ok(self.begin(source, name, scratch, owner))
     }
 
-    fn begin(
-        &self,
-        source: PathBuf,
-        name: &str,
-        scratch: Scratch,
-        credential: CredentialId,
-    ) -> String {
+    fn begin(&self, source: PathBuf, name: &str, scratch: Scratch, owner: Owner) -> String {
         let stem = Path::new(name).file_stem().unwrap_or_default().to_string_lossy();
         let job = Arc::new(Job {
-            credential,
+            owner,
             scratch,
             name: format!("{}.mp4", clean_name(&stem)),
             status: Mutex::new(Status {
@@ -153,7 +139,7 @@ impl Converts {
         let task = tokio::spawn(async move {
             let _busy = inner.activity.begin();
             let _turn = inner.turns.acquire().await;
-            let outcome = running.run(&inner.ffmpeg, &source).await;
+            let outcome = running.run(&inner.ffmpeg, &source, inner.stall).await;
             if source.starts_with(running.scratch.path()) {
                 let _ = tokio::fs::remove_file(&source).await;
             }
@@ -177,9 +163,14 @@ impl Converts {
         id
     }
 
+    /// An id only means something to the browser it was given to.
+    pub fn check(&self, id: &str, page: &Page) -> Result<()> {
+        if self.job(id)?.owner.credential == page.credential { Ok(()) } else { Err(over()) }
+    }
+
     fn job(&self, id: &str) -> Result<Arc<Job>> {
         let job = lock(&self.0.jobs).get(id).cloned();
-        let job = job.ok_or_else(|| ApiError::not_found("This conversion is over."))?;
+        let job = job.ok_or_else(over)?;
         *lock(&job.seen) = Instant::now();
         Ok(job)
     }
@@ -201,8 +192,8 @@ impl Converts {
         self.retain(|job_id, _| job_id != id);
     }
 
-    pub fn cancel_credential(&self, credential: CredentialId) {
-        self.retain(|_, job| job.credential != credential);
+    pub fn cancel_of(&self, is_theirs: impl Fn(&Owner) -> bool) {
+        self.retain(|_, job| !is_theirs(&job.owner));
     }
 
     pub fn expire(&self) {
@@ -229,7 +220,7 @@ impl Job {
         self.scratch.path().join("converted.mp4")
     }
 
-    async fn run(&self, ffmpeg: &Ffmpeg, source: &Path) -> Result<u64> {
+    async fn run(&self, ffmpeg: &Ffmpeg, source: &Path, stall: Duration) -> Result<u64> {
         let path = ffmpeg.require().await?.path;
         let probe = probe(&path, source).await?;
         if probe.video.is_none() && !probe.audio {
@@ -248,13 +239,42 @@ impl Job {
         // meet (size, sessions in use), and software has none.
         let mut result = Err(ApiError::internal("Nothing ran."));
         for encoder in hardware.map(Some).into_iter().chain([None]) {
-            result = self.convert(&path, source, &probe, encoder.as_ref()).await;
+            let work = self.convert(&path, source, &probe, encoder.as_ref());
+            // Dropped, the work takes its ffmpeg with it.
+            result = tokio::select! {
+                result = work => result,
+                () = self.stalled(stall) => Err(ApiError::new(
+                    "convert_stalled",
+                    "The conversion was stopped: ffmpeg was no longer getting any further. \
+                     The file may be damaged.",
+                )),
+            };
             if result.is_ok() || probe.video.is_none() {
                 break;
             }
         }
         result?;
         Ok(tokio::fs::metadata(self.output()).await.map_err(io_error)?.len())
+    }
+
+    /// Resolves once nothing was written for `limit`. The file tells, and not
+    /// the progress: that one says nothing for a source of unknown length, nor
+    /// while a long film gets its index moved to the front.
+    async fn stalled(&self, limit: Duration) {
+        let mut last = None;
+        let mut since = Instant::now();
+        loop {
+            tokio::time::sleep((limit / 10).min(Duration::from_secs(5))).await;
+            let written = tokio::fs::metadata(self.output()).await.ok();
+            let now = written.map(|file| (file.len(), file.modified().ok()));
+            let progress = lock(&self.status).progress;
+            if last != Some((now, progress)) {
+                last = Some((now, progress));
+                since = Instant::now();
+            } else if since.elapsed() >= limit {
+                return;
+            }
+        }
     }
 
     async fn convert(
@@ -388,6 +408,10 @@ fn picture(text: &str) -> Option<Picture> {
     };
     let fps = fps(" fps").or_else(|| fps(" tbr")).unwrap_or(30.0);
     Some(Picture { width, height, fps })
+}
+
+fn over() -> ApiError {
+    ApiError::not_found("This conversion is over.")
 }
 
 #[cfg(test)]

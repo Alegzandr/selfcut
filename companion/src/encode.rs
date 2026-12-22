@@ -19,10 +19,10 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::app::{Activity, Busy};
+use crate::auth::{Owner, Page};
 use crate::config::Config;
 use crate::error::{ApiError, Result};
 use crate::ffmpeg::{Args, Ffmpeg, FormatId, NativeFormat, Video, command, rate, tail};
-use crate::hub::CredentialId;
 use crate::log;
 use crate::outputs::{Draft, OutputFile, Outputs};
 use crate::scratch::Scratch;
@@ -70,7 +70,7 @@ struct Inner {
 }
 
 struct Session {
-    credential: CredentialId,
+    owner: Owner,
     request: EncodeRequest,
     format: NativeFormat,
     ffmpeg: PathBuf,
@@ -101,7 +101,7 @@ impl Encodes {
         Self(Arc::new(Inner { config: config.clone(), ffmpeg, outputs, activity, sessions }))
     }
 
-    pub async fn start(&self, request: EncodeRequest, credential: CredentialId) -> Result<Started> {
+    pub async fn start(&self, request: EncodeRequest, owner: Owner) -> Result<Started> {
         check(&request)?;
         let ffmpeg = self.0.ffmpeg.require().await?.path;
         let formats = self.0.ffmpeg.formats().await;
@@ -124,7 +124,7 @@ impl Encodes {
         let work =
             Work { draft: Some(draft), audio: None, encoder: None, _busy: self.0.activity.begin() };
         let session = Arc::new(Session {
-            credential,
+            owner,
             request,
             format,
             ffmpeg,
@@ -142,9 +142,14 @@ impl Encodes {
         Ok(Started { id, name })
     }
 
+    /// An id only means something to the browser it was given to.
+    pub fn check(&self, id: &str, page: &Page) -> Result<()> {
+        if self.session(id)?.owner.credential == page.credential { Ok(()) } else { Err(over()) }
+    }
+
     fn session(&self, id: &str) -> Result<Arc<Session>> {
         let session = lock(&self.0.sessions).get(id).cloned();
-        let session = session.ok_or_else(|| ApiError::not_found("This export is over."))?;
+        let session = session.ok_or_else(over)?;
         *lock(&session.seen) = Instant::now();
         Ok(session)
     }
@@ -274,8 +279,8 @@ impl Encodes {
         }
     }
 
-    pub fn abort_credential(&self, credential: CredentialId) {
-        self.abort_where(|session| session.credential == credential);
+    pub fn abort_of(&self, is_theirs: impl Fn(&Owner) -> bool) {
+        self.abort_where(|session| is_theirs(&session.owner));
     }
 
     /// Exports whose page stopped talking without saying goodbye.
@@ -487,6 +492,10 @@ fn wrong_size(frame: u64, left: u64) -> ApiError {
         "wrong_frame_size",
         format!("A post is 1 to {left} whole frames of {frame} bytes each."),
     )
+}
+
+fn over() -> ApiError {
+    ApiError::not_found("This export is over.")
 }
 
 pub fn interrupted() -> ApiError {

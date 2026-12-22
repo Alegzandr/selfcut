@@ -45,6 +45,26 @@ sha256() {
   fi | cut -d ' ' -f 1
 }
 
+# The tag of the highest version among the releases GitHub lists, whose order is
+# not that of the versions. Not every machine has a tool that reads JSON, but in
+# a release the tag comes before what says whether it is meant for everyone. In
+# a text, a quote has a backslash in front, so no description passes for either.
+newest() {
+  # shellcheck disable=SC2020 # Three characters, each to a line break.
+  tr ',{}' '\n\n\n' | awk '
+    function weigh(  part) {
+      if (tag !~ /^companion-v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/) return
+      split(substr(tag, 12), part, ".")
+      if (best == "" || part[1] + 0 > a || (part[1] + 0 == a && (part[2] + 0 > b ||
+          (part[2] + 0 == b && part[3] + 0 > c)))) {
+        best = tag; a = part[1] + 0; b = part[2] + 0; c = part[3] + 0
+      }
+    }
+    /^[ \t\[]*"tag_name"[ \t]*:/ { weigh(); split($0, field, "\""); tag = field[4] }
+    /^[ \t]*"(draft|prerelease)"[ \t]*:[ \t]*true/ { tag = "" }
+    END { weigh(); print best }'
+}
+
 # All in a function called on the last line: a download of this script that is
 # cut short runs nothing at all.
 main() {
@@ -72,9 +92,7 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   fetch "$api" "$dir/releases.json" || fail "GitHub cannot be reached"
-  # Newest first, and drafts are not listed.
-  tag=$(tr ',' '\n' <"$dir/releases.json" |
-    sed -n 's/.*"tag_name": *"\(companion-v[0-9][0-9.]*\)".*/\1/p' | head -n 1)
+  tag=$(newest <"$dir/releases.json")
   [ -n "$tag" ] || fail "there is no release yet"
 
   echo "Downloading SelfCut Companion ${tag#companion-v}..."
