@@ -25,6 +25,7 @@ import { defineConfig, devices } from '@playwright/test';
  * had one, and a wrong guess here is a flaky suite rather than a loud error.
  */
 const RENDER_SPECS = [
+  /companionCommands\.spec\.ts/,
   /export.*\.spec\.ts/,
   /memory\.spec\.ts/,
   /perf\.spec\.ts/,
