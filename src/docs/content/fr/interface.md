@@ -1,49 +1,55 @@
 ---
-title: Se repérer dans l'éditeur
+title: S'y retrouver dans l'éditeur
 nav: L'interface
-description: Où se trouve chaque chose, sur ordinateur et sur téléphone.
+description: Où se trouve chaque chose à l'écran, à quoi sert chaque zone et comment les disposer.
 ---
 
 ## Les zones de l'écran
 
-- **La barre de menus** contient toutes les commandes, avec leur raccourci en face.
-- **La barre d'outils** rassemble les gestes courants, le format de la vidéo et le bouton `ui:topbar.export`.
-- **La bibliothèque**, à gauche, a trois onglets : `ui:library.tab.media`, `ui:library.tab.effects` et `ui:library.tab.transitions`.
-- **L'aperçu**, au centre, montre l'image à la tête de lecture. On y déplace et redimensionne ce qui est sélectionné.
-- **L'inspecteur**, à droite, règle le clip sélectionné. Son second onglet, `ui:inspector.tab.subtitles`, liste tous les textes du montage.
+![L'éditeur et ses six zones numérotées : menus et barre d'outils en haut, bibliothèque à gauche, aperçu au milieu, inspecteur à droite, barre de lecture en dessous, timeline en bas.](/docs-images/fr/areas.webp)
 
-La **timeline** occupe le bas. Les séparations entre les zones se déplacent à la souris, et un double-clic les remet à leur place.
+1. **Les menus et la barre d'outils.** Les menus contiennent toutes les commandes, avec leur raccourci à côté. La barre d'outils reprend les plus courantes, puis viennent annuler et rétablir, le bouton `ui:topbar.export` et le format de la vidéo.
+2. **La bibliothèque** : ce que vous pouvez ajouter au montage. Ses trois onglets sont `ui:library.tab.media`, `ui:library.tab.effects` et `ui:library.tab.transitions`.
+3. **L'aperçu** : l'image sous la tête de lecture. On y déplace et on y redimensionne directement. Voyez [L'aperçu](../preview/).
+4. **L'inspecteur** : tous les réglages du clip sélectionné.
+5. **La barre de lecture** : magnétisme, hauteur des pistes et zoom de la timeline à gauche, lecture au milieu, définition et zoom de l'aperçu à droite.
+6. **La timeline** : votre montage, de gauche à droite. Voyez [Couper sur la timeline](../timeline/).
+
+Un bouton est grisé ? Il lui manque quelque chose, le plus souvent un clip sélectionné. Survolez un bouton pour lire son nom et son raccourci.
 
 ## L'inspecteur
 
-Les réglages sont rangés selon ce que vous êtes en train de faire :
+![L'inspecteur d'un clip vidéo : les onglets Clip et Sous-titres, puis les réglages rangés par groupe, en commençant par le son.](/docs-images/fr/inspector.webp)
 
-- `ui:inspector.group.sound` : volume, balance, effets audio.
-- `ui:inspector.group.timing` : vitesse, fondus.
-- `ui:inspector.group.framing` : position, échelle, rotation, recadrage.
-- `ui:inspector.group.color` : réglages d'image, looks, courbes, fond vert.
-- `ui:inspector.group.areas` : ce qui ne touche qu'une partie de l'image.
+Cliquez sur un clip pour ouvrir ses réglages. Ils sont rangés selon ce que vous cherchez à faire :
 
-Double-cliquez sur un curseur pour revenir à sa valeur d'origine. Cliquez sur le chiffre pour en saisir un autre.
+| Groupe | Ce qu'il contient |
+| --- | --- |
+| `ui:inspector.group.sound` | [Volume, balance, effets audio](../audio/) |
+| `ui:inspector.group.timing` | [Vitesse](../speed/), [fondus et transition](../titles-transitions/) |
+| `ui:inspector.group.framing` | [Position, échelle, rotation, recadrage](../picture/) |
+| `ui:inspector.group.color` | [Couleur, looks, courbes, fond vert](../colour/) |
+| `ui:inspector.group.areas` | [Flouter, régler ou masquer une partie de l'image](../areas-animation/) |
 
-## L'aperçu
+Un texte, une forme ou un fond affiche ses propres réglages au-dessus de ces groupes. Le second onglet, `ui:inspector.tab.subtitles`, liste tous les textes du montage.
 
-- `key:V`, `key:H` et `key:Z` passent de la sélection à la main, puis à la loupe. La loupe et la main ne changent que votre vue, jamais le montage.
-- Le menu `ui:preview.quality.title` baisse la définition de la lecture si votre machine peine. L'export n'en dépend pas.
-- `ui:menu.view/preview.guides.social` dessine ce que l'application de destination posera par-dessus votre vidéo : boutons, légende, nom du compte. Gardez vos textes en dehors.
-- `ui:preview.scopes.title` affiche une forme d'onde, une parade, un histogramme ou un vectorscope pour juger l'exposition et la couleur autrement qu'à l'œil.
+- **Replier un groupe** : cliquez sur son titre. Un point à côté du titre d'un groupe replié indique qu'il contient des réglages : `ui:inspector.group.active`.
+- **Taper une valeur** : cliquez sur le nombre au bout d'un curseur, puis `key:enter`.
+- **Revenir à la valeur d'origine** : double-cliquez sur le curseur.
+- **Régler plusieurs clips à la fois** : sélectionnez-les tous. Seul le réglage que vous touchez change, et il change sur chacun d'eux.
 
-## Sur téléphone
+## Disposer l'écran
 
-La barre du bas remplace les menus. Sans sélection, elle propose d'ajouter des médias, du texte ou une piste. Touchez un clip et elle présente les actions de ce clip : diviser, dupliquer, supprimer. `ui:clipbar.adjust` ouvre l'inspecteur.
+- Faites glisser la limite entre deux zones pour les redimensionner. Un double-clic la remet à sa place.
+- Faites glisser le bord droit des en-têtes de piste pour les élargir.
+- `ui:menu.view/menu.view.media`, `ui:menu.view/menu.view.effects`, `ui:menu.view/menu.view.transitions` et `ui:menu.view/menu.view.subtitles` amènent le panneau correspondant au premier plan.
+- `ui:menu.edit/menu.edit.preferences` change la langue, le format du temps et la couleur derrière l'aperçu. Chaque option est expliquée dans [Préférences](../preferences/).
 
-- Appuyez longuement sur un clip pour le saisir et le déplacer.
-- Écartez deux doigts sur la timeline pour zoomer.
-- `ui:mobile.preview` donne accès aux outils de l'aperçu.
-- Le bouton de menu, en haut, contient toutes les autres commandes.
+Sur un téléphone, les mêmes zones sont disposées autrement : voyez [Monter sur téléphone](../phone/).
 
-> Sur téléphone, supprimer un clip referme le trou qu'il laisse. Sur ordinateur, `key:del` garde l'espace vide et `key:shift+del` le referme.
+## Retrouver une commande
 
-## Changer de langue
-
-`ui:menu.edit/menu.edit.preferences` permet de choisir la langue de l'interface, le format du temps et le fond de l'aperçu.
+- Cherchez dans les menus : `ui:menu.file`, `ui:menu.edit`, `ui:menu.insert`, `ui:menu.clip`, `ui:menu.view`, `ui:menu.playback` et `ui:menu.help`. Les commandes courantes y sont toutes.
+- **Clic droit** sur un clip, un en-tête de piste, un marqueur, une image clé ou un endroit vide de la timeline : le menu propose ce qu'on peut y faire.
+- `key:?`, ou `ui:menu.help/menu.help.shortcuts`, affiche tous les raccourcis sans quitter votre montage.
+- `ui:menu.help/menu.help.docs` vous ramène ici, et `ui:menu.help/menu.help.about` donne la version que vous utilisez.

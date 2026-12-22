@@ -1,7 +1,8 @@
 import type { MarkdownInstance } from 'astro';
 
-import { appStringsFor } from '../landing/appStrings';
 import { SHORTCUT_GROUPS } from '../ui/shortcutGroups';
+import { docDictionary } from './dictionary';
+import images from './images.json';
 import type { DocLang } from './langs';
 import { DOC_PAGES, type DocPageId } from './pages';
 import { frenchSpacing, renderDoc } from './render';
@@ -60,7 +61,7 @@ export const shortcutGroupSlug = (titleKey: string): string => titleKey.replace(
 
 export async function loadDoc(lang: DocLang, id: DocPageId): Promise<Doc> {
   const file = fileOf(lang, id);
-  const app: Record<string, string> = appStringsFor(lang);
+  const app = docDictionary(lang);
   const headings = file
     .getHeadings()
     .filter((heading) => heading.depth === 2)
@@ -74,7 +75,7 @@ export async function loadDoc(lang: DocLang, id: DocPageId): Promise<Doc> {
   return {
     ...docSummary(lang, id),
     headings,
-    html: renderDoc(await file.compiledContent(), lang, app),
+    html: renderDoc(await file.compiledContent(), lang, app, images),
   };
 }
 

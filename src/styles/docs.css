@@ -81,16 +81,6 @@
   color: var(--text);
 }
 
-/* The editor's picture on the interface page: `.app` is 64em wide and sizes
-   itself from its font-size, so the column's width decides everything. */
-.docs-stage {
-  container-type: inline-size;
-  margin-top: 2.25rem;
-}
-.docs-stage .app {
-  font-size: calc(100cqw / 64);
-}
-
 /* ── The article ─────────────────────────────────────────────────────── */
 
 .prose {
@@ -183,6 +173,22 @@
   padding-left: 1.1rem;
   border-left: 1px solid var(--hair-strong);
   color: var(--faint);
+}
+/* A screenshot. The editor is as dark as the page, so it needs an edge. */
+.prose figure {
+  margin: 1.75rem 0;
+  width: fit-content;
+  max-width: 100%;
+}
+.prose figure a {
+  display: block;
+}
+.prose figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--hair-strong);
+  border-radius: 0.5rem;
 }
 .prose table {
   width: 100%;

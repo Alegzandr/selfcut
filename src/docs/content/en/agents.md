@@ -96,4 +96,5 @@ SelfCut sends these to nobody else. For a project that must not leave your compu
 - An agent can make mistakes. Look at the result before you publish it.
 - An agent does not hear your video. It judges the sound by its levels and its silences.
 - It cannot start the automatic subtitles. Give it a text or a subtitle file, or [transcribe in the editor](../subtitles/) first.
-- If the videos of a project file have moved, it needs you to say where they are.
+- If the videos of a project file have moved, it looks near the project and among those it already knows. If it does not find them, tell it where they are.
+- It does not change a project saved by a newer version of SelfCut than its own, so that nothing is lost from it. The Companion updates itself: quit it from its icon, open it again and try a little later.

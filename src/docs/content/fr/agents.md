@@ -96,4 +96,5 @@ SelfCut ne les envoie à personne d'autre. Pour un projet qui ne doit pas quitte
 - Un agent peut se tromper. Regardez le résultat avant de le publier.
 - Un agent n'entend pas votre vidéo. Il juge le son à ses niveaux et à ses silences.
 - Il ne peut pas lancer les sous-titres automatiques. Donnez-lui un texte ou un fichier de sous-titres, ou commencez par [transcrire dans l'éditeur](../subtitles/).
-- Si les vidéos d'un fichier de projet ont été déplacées, il a besoin que vous lui disiez où elles sont.
+- Si les vidéos d'un fichier de projet ont été déplacées, il les cherche près du projet et parmi celles qu'il connaît déjà. S'il ne les trouve pas, dites-lui où elles sont.
+- Il ne modifie pas un projet enregistré par une version plus récente de SelfCut que la sienne, pour n'en rien perdre. Le Companion se met à jour tout seul : quittez-le depuis son icône, ouvrez-le de nouveau et réessayez un peu plus tard.

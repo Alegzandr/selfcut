@@ -8,14 +8,16 @@ Vous dégrossissez dans SelfCut et quelqu'un d'autre termine ? Ouvrez l'export a
 
 ## Le dossier de montage
 
-`ui:handoff.folder.label` produit une archive ZIP qui contient :
+Choisissez `ui:handoff.folder.label`, puis appuyez sur `ui:handoff.cta`. Vous obtenez une archive ZIP qui contient :
 
 - **la timeline**, avec les coupes, les pistes, les vitesses et les niveaux,
 - **un fichier WAV par piste audio**, en 24 bits et 48 kHz, tous calés sur le début,
 - **les rushes** utilisés,
 - **un fichier LISEZMOI** qui résume tout cela pour la personne qui le reçoit.
 
-Si votre monteur a déjà les fichiers d'origine, décochez `ui:handoff.includeRushes`. La timeline les retrouvera par leur nom. Faites de même si les rushes dépassent 4 Go, la limite de l'archive.
+Si votre monteur a déjà les fichiers d'origine, décochez `ui:handoff.includeRushes`. La timeline les retrouvera par leur nom. Faites de même si vous lisez `msg:errors.handoff.tooLarge`
+
+Pour ne transmettre qu'un passage, [délimitez d'abord une région](../export/#nexporter-quun-passage).
 
 ## L'ouvrir
 
@@ -26,12 +28,15 @@ Décompressez d'abord l'archive.
 
 Quand le logiciel demande les médias, indiquez-lui un fichier dans le dossier des rushes. Les autres suivent.
 
+**Un clip reste hors ligne ?** Son fichier a été renommé après l'export. Rendez-lui son nom d'origine : c'est ainsi que la timeline le reconnaît.
+
 ## Ce qui ne passe pas
 
 Tout ne se transmet pas d'un logiciel à l'autre. N'y figurent pas :
 
 - les titres, les couleurs et les formes,
-- les clips qui portent une rampe de vitesse.
+- les clips qui portent une rampe de vitesse,
+- le cadrage, les couleurs, les effets, les zones et les transitions.
 
 Exportez un master vidéo en complément pour que votre monteur voie le résultat attendu.
 
