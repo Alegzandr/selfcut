@@ -231,7 +231,7 @@ Methods the page answers:
 ```ts
 interface MediaItem { mediaId: string; name: string; size: number; lastModified: number }
 interface RenderParams {
-  presetId?: string;                 // a web preset ("yt1080", ...), or
+  presetId?: string;                 // a web preset ("youtube-1080", ...), or
   native?: NativeFormat['id'];       // a native format at `width`x`height`
   resolution?: '720' | '1080' | '1440' | '4k';
   range?: { startMs: number; endMs: number } | null;
