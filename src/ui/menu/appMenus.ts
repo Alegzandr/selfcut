@@ -34,7 +34,7 @@ export const MENUS: readonly AppMenu[] = [
   },
   {
     titleKey: 'menu.edit',
-    items: ['edit.undo', 'edit.redo', '---', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteInsert', '---', 'edit.closeGap', '---', 'edit.selectAll', 'edit.selectForward', '---', 'edit.preferences'],
+    items: ['edit.undo', 'edit.redo', '---', 'edit.cut', 'edit.copy', 'edit.paste', 'edit.pasteInsert', '---', 'edit.closeGap', '---', 'edit.selectAll', 'edit.selectForward', '---', 'edit.preferences', 'edit.companion'],
   },
   {
     titleKey: 'menu.insert',

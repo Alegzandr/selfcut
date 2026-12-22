@@ -5,6 +5,8 @@ import { CheckIcon, ExclamationTriangleIcon } from '@radix-ui/react-icons';
 import { useStore } from '../store/store';
 
 const DISMISS_MS = 5000;
+/** A toast with a button is read, then decided on, then aimed at. */
+const DISMISS_WITH_ACTION_MS = 8000;
 
 export function Toast() {
   const error = useStore((s) => s.error);
@@ -23,9 +25,9 @@ export function Toast() {
       const s = useStore.getState();
       if (isError) s.setError(null);
       else s.setNotice(null);
-    }, DISMISS_MS);
+    }, noticeAction ? DISMISS_WITH_ACTION_MS : DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [message, isError]);
+  }, [message, isError, noticeAction]);
 
   const Icon = isError ? ExclamationTriangleIcon : CheckIcon;
   const toast = useEnterMotion({ y: 24, opacity: 0 });

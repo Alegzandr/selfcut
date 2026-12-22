@@ -9,6 +9,7 @@ import { useEditorCommands } from './commands';
 import { MenuList, type MenuEntry } from './menu/MenuList';
 import { MENUS } from './menu/appMenus';
 import { MasterVolume } from './MasterVolume';
+import { CompanionIndicator } from './companion/CompanionIndicator';
 
 /**
  * Desktop menu bar (File / Edit / …). The menu structure itself lives in
@@ -76,6 +77,7 @@ export function MenuBar() {
       })}
 
       <div className="ml-auto" />
+      <CompanionIndicator />
       <MasterVolume />
     </div>
   );

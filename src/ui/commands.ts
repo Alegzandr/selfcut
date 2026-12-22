@@ -19,6 +19,7 @@ import {
   WidthIcon,
   CopyIcon,
   CursorArrowIcon,
+  DesktopIcon,
   DiscIcon,
   DownloadIcon,
   DrawingPinIcon,
@@ -71,6 +72,8 @@ import {
 } from '../model';
 import type { LibraryTab } from '../store/editorState';
 import { useImport } from './useImport';
+import { openPreferences } from './preferencesTab';
+import { useIsCoarsePointer } from '../lib/device';
 import { openMediaPicker, openSubtitlePicker } from './mediaPicker';
 import { exportSubtitles } from './subtitleActions';
 import { openProject, saveProject } from './projectActions';
@@ -81,7 +84,7 @@ import { clipDisplayName } from './clipName';
 import { decomposeWithConfirm } from './compActions';
 import { balanceClipVolumes, balanceTargets } from './volumeBalanceActions';
 import i18n, { t } from '../i18n';
-import { docLangFor, docPath } from '../docs/langs';
+import { docHref } from './docHref';
 import { zoomAtPlayhead, zoomToFit } from '../timeline/zoom';
 import { PREVIEW_GUIDE_MODES } from '../preview/guides';
 import { isViewReset } from '../preview/view';
@@ -122,8 +125,7 @@ export interface Command {
  * address follows the interface language only as far as the pages do.
  */
 function openDocs(): void {
-  const lang = docLangFor(i18n.resolvedLanguage ?? 'en');
-  window.open(`${import.meta.env.BASE_URL}${docPath(lang)}`, '_blank', 'noopener');
+  window.open(docHref(i18n.resolvedLanguage), '_blank', 'noopener');
 }
 
 /**
@@ -133,6 +135,7 @@ function openDocs(): void {
  */
 export function useEditorCommands(): Record<string, Command> {
   const importFiles = useImport();
+  const coarse = useIsCoarsePointer();
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
   const selectedId = useStore((s) => s.selectedClipId);
@@ -313,6 +316,10 @@ export function useEditorCommands(): Record<string, Command> {
     { id: 'edit.selectAll', labelKey: 'menu.edit.selectAll', icon: CheckboxIcon, shortcut: 'Ctrl+A', onClick: () => st().selectAllClips() },
     { id: 'edit.selectForward', labelKey: 'menu.edit.selectForward', hintKey: 'menu.edit.selectForward.hint', icon: DoubleArrowRightIcon, shortcut: 'Ctrl+Shift+A', onClick: () => st().selectClipsAfterPlayhead() },
     { id: 'edit.preferences', labelKey: 'menu.edit.preferences', icon: GearIcon, onClick: () => st().setPreferencesOpen(true) },
+    // An app for a computer, so a phone's menu sheet does not list it.
+    ...(coarse
+      ? []
+      : [{ id: 'edit.companion', labelKey: 'menu.edit.companion' as const, icon: DesktopIcon, onClick: () => openPreferences('companion') }]),
 
     // ── Insert ────────────────────────────────────────────────────────────
     { id: 'insert.text', labelKey: 'menu.insert.text', icon: TextIcon, shortcut: 'T', onClick: () => st().addTextClip() },

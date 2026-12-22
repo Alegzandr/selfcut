@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ParseKeys } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, m } from 'framer-motion';
@@ -7,6 +7,7 @@ import {
   ArchiveIcon,
   ChatBubbleIcon,
   Cross2Icon,
+  DesktopIcon,
   GearIcon,
   ImageIcon,
   MixerHorizontalIcon,
@@ -32,8 +33,10 @@ import {
 import { useCaptionModelPref } from '../media/useCaptionPrefs';
 import { useCaptionsSupported } from '../media/useCaptionCapabilities';
 import { formatBytes } from '../lib/bytes';
+import { useIsCoarsePointer } from '../lib/device';
 import { storageFolderSupported } from '../lib/storageFolder';
 import { Row, Rows } from './preferenceRows';
+import { setPreferencesTab, usePreferencesTab, type PreferencesTab } from './preferencesTab';
 import {
   StorageLocationNotes,
   StorageLocationRow,
@@ -41,6 +44,11 @@ import {
   StorageModeRow,
   useStorageLocation,
 } from './StorageLocation';
+
+// Fetched with its first showing: most visits never look at it.
+const CompanionTab = lazy(() =>
+  import('./companion/CompanionTab').then((mod) => ({ default: mod.CompanionTab })),
+);
 
 const TIME_FORMATS: readonly { value: TimeFormat; labelKey: ParseKeys }[] = [
   { value: 'timecode', labelKey: 'preferences.timeFormat.timecode' },
@@ -89,16 +97,15 @@ const SELECT_CLASS =
  * General is first because it holds the settings people open this dialog for;
  * Data is last because everything in it is irreversible.
  */
-type TabId = 'general' | 'preview' | 'captions' | 'data';
-
 const TABS: readonly {
-  id: TabId;
+  id: PreferencesTab;
   labelKey: ParseKeys;
   Icon: (props: { className?: string }) => ReactNode;
 }[] = [
   { id: 'general', labelKey: 'preferences.tab.general', Icon: GearIcon },
   { id: 'preview', labelKey: 'preferences.tab.preview', Icon: ImageIcon },
   { id: 'captions', labelKey: 'preferences.tab.captions', Icon: ChatBubbleIcon },
+  { id: 'companion', labelKey: 'companion.name', Icon: DesktopIcon },
   { id: 'data', labelKey: 'preferences.tab.data', Icon: ArchiveIcon },
 ];
 
@@ -399,11 +406,16 @@ export function Preferences() {
   // run transcription, phone included, and nowhere else - settings for a feature
   // this device cannot reach are just a dead end with a title.
   const captionsAvailable = useCaptionsSupported();
-  const tabs = TABS.filter((x) => x.id !== 'captions' || captionsAvailable);
-  // Kept across open/close: the section someone was last in is nearly always
-  // the one they come back to.
-  const [tab, setTab] = useState<TabId>('general');
-  const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
+  // The Companion is an app for a computer: a phone or tablet has no use for a
+  // section about it.
+  const coarse = useIsCoarsePointer();
+  const tabs = TABS.filter(
+    (x) => (x.id !== 'captions' || captionsAvailable) && (x.id !== 'companion' || !coarse),
+  );
+  const asked = usePreferencesTab((s) => s.tab);
+  const tab = tabs.some((x) => x.id === asked) ? asked : 'general';
+  const setTab = setPreferencesTab;
+  const tabRefs = useRef(new Map<PreferencesTab, HTMLButtonElement>());
 
   const panelRef = useRef<HTMLDivElement>(null);
   // Escape closes the dialog (the tooltip advertises it).
@@ -501,6 +513,11 @@ export function Preferences() {
                 {tab === 'general' && <GeneralTab />}
                 {tab === 'preview' && <PreviewTab />}
                 {tab === 'captions' && captionsAvailable && <CaptionsTab />}
+                {tab === 'companion' && (
+                  <Suspense fallback={null}>
+                    <CompanionTab />
+                  </Suspense>
+                )}
                 {tab === 'data' && <DataTab />}
               </div>
             </div>

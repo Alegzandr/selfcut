@@ -12,6 +12,7 @@ import {
 } from "@radix-ui/react-icons";
 import { useStore } from "./store/store";
 import { initPersistence } from "./lib/persistence";
+import { startCompanion, useCompanion } from "./companion/store";
 import { saveProjectFile, unbindProjectFile } from "./lib/projectFile";
 import { HEALTHY, getSaveHealth, subscribeSaveHealth } from "./lib/saveHealth";
 import { filesFromDrop, openFolderPicker, openMediaPicker } from "./ui/mediaPicker";
@@ -129,6 +130,13 @@ export default function App() {
   useEffect(() => {
     void initPersistence();
   }, []);
+
+  // A browser already paired with the Local Companion picks it up again; every
+  // other one reads a localStorage key and does nothing. Never on touch: it is
+  // an app for the computer the editor runs on.
+  useEffect(() => {
+    if (!coarse) startCompanion();
+  }, [coarse]);
 
   // The editor ships its own right-click menu, so the native one is suppressed
   // everywhere except text fields, where copy/paste/spellcheck stays useful.
@@ -467,6 +475,9 @@ function ImportingBadge() {
   // The detailed line (remuxing a container) takes over the badge while it lasts;
   // the rest of an import is quick enough for the generic label.
   const importStatus = useStore((s) => s.importStatus);
+  // Converting a long file through the Companion takes minutes, and unlike the
+  // rest of an import it can be called off.
+  const conversion = useCompanion((s) => s.conversion);
   return (
     <AnimatePresence>
       {importing && (
@@ -476,6 +487,14 @@ function ImportingBadge() {
         >
           <span className="h-2 w-2 animate-pulse rounded-full bg-blue-400" />
           {importStatus ?? t("app.importing")}
+          {conversion && (
+            <button
+              className="-my-0.5 rounded-full bg-zinc-700 px-2 py-0.5 text-2xs font-medium text-zinc-100 hover:bg-zinc-600"
+              onClick={conversion.cancel}
+            >
+              {t("companion.cancel")}
+            </button>
+          )}
         </m.div>
       )}
     </AnimatePresence>

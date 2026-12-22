@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useStore } from '../store/store';
-import { ensureAssetVisuals, probeFile } from '../media/probe';
+import { ensureAssetVisuals } from '../media/probe';
+import { probeForImport } from './companion/importFallback';
 import type { FFmpegProgress } from '../media/ffmpeg';
 import { decodeSubtitleBytes, isSubtitleFile, parseSubtitles } from '../lib/subtitles';
 import { findExistingAsset, isDetached } from './importDedup';
@@ -118,8 +119,9 @@ export function useImport(): (files: Iterable<File>, opts?: ImportOptions) => Pr
           // An unreadable container is remuxed inside probe; that is the only
           // step slow enough to narrate. Cleared once the file is in, whichever
           // way probe returns.
-          const { asset, warning, notice } = await probeFile(file, undefined, {
+          const { asset, warning, notice } = await probeForImport(file, {
             onRemuxProgress: (progress) => setImportStatus(remuxStatus(file.name, progress)),
+            onStatus: setImportStatus,
           }).finally(() => setImportStatus(null));
           // Library entry + timeline clips are one undo step: a Ctrl+Z right
           // after an import takes the whole file back out, card included.
