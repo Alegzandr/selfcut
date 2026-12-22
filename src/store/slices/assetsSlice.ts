@@ -47,6 +47,7 @@ export function createAssetsSlice(
   | 'addAsset'
   | 'removeAsset'
   | 'reconnectAsset'
+  | 'replaceAssetSource'
   | 'setAssetPeaks'
   | 'setAssetThumbnails'
   | 'setImporting'
@@ -103,26 +104,7 @@ export function createAssetsSlice(
         // the app: the asset can have been removed while it was up.
         if (!get().assets[assetId]) return;
 
-        // Everything cached for the old file (decoder input, audio segments,
-        // memoized misses, peaks, still) describes the wrong media now.
-        disposeAssetResources(assetId);
-        set({ assets: { ...get().assets, [assetId]: probed } });
-        warmAudio(probed);
-        // Clamp what the new source can no longer cover, as one undoable step.
-        if (overrun.length > 0) {
-          const ids = new Set(overrun.map((c) => c.id));
-          withHistory((p) => {
-            for (const track of lanes(p)) {
-              for (const clip of track.clips) {
-                if (!ids.has(clip.id)) continue;
-                clip.sourceOutMs = probed.durationMs;
-                // Keep a non-empty source window when the in point overran too.
-                clip.sourceInMs = Math.min(clip.sourceInMs, Math.max(0, probed.durationMs - 1));
-              }
-            }
-          });
-        }
-        ensureAssetVisuals(probed, get());
+        get().replaceAssetSource(assetId, probed);
         // A degradation outranks an offer: both slots are the same toast.
         if (warning) get().setError(warning);
         else if (notice) get().setNotice(notice);
@@ -135,6 +117,34 @@ export function createAssetsSlice(
       } finally {
         if (scratchId) disposeAssetResources(scratchId);
       }
+    },
+
+    replaceAssetSource: (assetId, replacement) => {
+      const probed = { ...replacement, id: assetId };
+      const overrun = lanes(get().project)
+        .flatMap((tr) => tr.clips)
+        .filter((c) => c.assetId === assetId && c.sourceOutMs > probed.durationMs);
+      // Everything cached for the old file (decoder input, audio segments,
+      // memoized misses, peaks, still) describes the wrong media now.
+      disposeAssetResources(assetId);
+      set({ assets: { ...get().assets, [assetId]: probed } });
+      warmAudio(probed);
+      // Clamp what the new source can no longer cover, as one undoable step.
+      if (overrun.length > 0) {
+        const ids = new Set(overrun.map((c) => c.id));
+        withHistory((p) => {
+          for (const track of lanes(p)) {
+            for (const clip of track.clips) {
+              if (!ids.has(clip.id)) continue;
+              clip.sourceOutMs = probed.durationMs;
+              // Keep a non-empty source window when the in point overran too.
+              clip.sourceInMs = Math.min(clip.sourceInMs, Math.max(0, probed.durationMs - 1));
+            }
+          }
+        });
+      }
+      ensureAssetVisuals(probed, get());
+      return overrun.length;
     },
 
     setAssetPeaks: (assetId, audioTrackIndex, peaks) => {

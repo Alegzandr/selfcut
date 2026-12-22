@@ -14,12 +14,14 @@ describe('selfcutStorageKeys', () => {
         'selfcut.timeFormat',
         'selfcut.currentProjectId',
         'selfcut.captions.model',
+        'selfcut.companion',
         'selfcut.lang',
       ]),
     ).toEqual([
       'selfcut.timeFormat',
       'selfcut.currentProjectId',
       'selfcut.captions.model',
+      'selfcut.companion',
       'selfcut.lang',
     ]);
   });

@@ -1,0 +1,2421 @@
+[
+  {
+    "name": "get_project",
+    "title": "Read the project",
+    "description": "The whole project in brief: tracks from top (drawn over the others) to bottom with their clips in time order, markers, assets, compositions, duration and output size. Start here.\n\nOnly what differs from the default is listed. Clips sharing a \"link\" move together, usually a video and its sound. An asset marked \"missing\" cannot be read. Use get_clips for every property of a clip.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "composition_id": {
+          "description": "Show the timeline of this composition instead of the main one.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_clips",
+    "title": "Read clips in detail",
+    "description": "Every property of the given clips: text and style, transform, grade, masks, redactions, keyframes, sound. Values use the units edit_timeline takes.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "clip_ids": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "clip_ids"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "edit_timeline",
+    "title": "Edit the timeline",
+    "description": "Change the project: one call, any number of operations, one undo step. If any operation fails nothing is applied, and the error names it.\n\nTimes are milliseconds on the timeline unless a field says otherwise. Positions and sizes are fractions of the frame (0.5 is the middle). Tracks are listed top to bottom and the top one is drawn over the others.\n\nAn operation can name what it creates with \"ref\", and later ones use \"$name\" as an id:\n{\"operations\":[{\"op\":\"add_clip\",\"asset_id\":\"a1\",\"source_in_ms\":2000,\"source_out_ms\":5000,\"ref\":\"intro\"},{\"op\":\"set_audio\",\"clip_ids\":[\"$intro\"],\"volume_db\":-6},{\"op\":\"add_text\",\"text\":\"Hello\",\"at_ms\":500,\"duration_ms\":2000,\"y\":0.8}]}\n\nTwo clips that overlap on a track crossfade. The reply gives the resulting position of every clip that changed and warns about what was not asked for, such as a clip pushed aside: read the warnings.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "operations": {
+          "minItems": 1,
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_clip"
+                  },
+                  "asset_id": {
+                    "type": "string"
+                  },
+                  "at_ms": {
+                    "description": "Start on the timeline. Omit to append.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Video (picture) or audio (sound) track to use, or \"new\" for a track of its own."
+                  },
+                  "source_in_ms": {
+                    "description": "First source moment to use. Default 0.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "source_out_ms": {
+                    "description": "Last source moment to use. Default: the end.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "duration_ms": {
+                    "description": "Length instead of source_out_ms. The only way to time a still image (default 5000).",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400000
+                  },
+                  "audio": {
+                    "default": true,
+                    "description": "False leaves a video's sound out.",
+                    "type": "boolean"
+                  },
+                  "ref": {
+                    "description": "Name for what this creates, used later as \"$name\".",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "asset_id"
+                ],
+                "additionalProperties": false,
+                "description": "Put an asset on the timeline. Without at_ms it goes after everything on its track. A video with sound also gets linked audio clips (\"$ref.audio\" names the first). For b-roll over an existing cut use track_id \"new\" and audio false."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "move_clip"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "to_ms": {
+                    "description": "New start on the timeline.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Destination track to use, or \"new\" for a track of its own."
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Move a clip in time, to another track of the same kind, or both. Linked clips move with it. The clips around it stay where they are."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "trim_clip"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "start_ms": {
+                    "description": "New start on the timeline.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "end_ms": {
+                    "description": "New end on the timeline.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "source_in_ms": {
+                    "description": "New first source moment.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "source_out_ms": {
+                    "description": "New last source moment.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Move the edges of a clip, as dragging them does: the content stays where it is on the timeline and only what is shown of it changes. Trimming the start therefore moves the start. Give timeline times (start_ms, end_ms) or source times (source_in_ms, source_out_ms). Does not close the hole it leaves: see close_gaps."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "split_clip"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "ref": {
+                    "description": "Name for the right part. Needs clip_id.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "at_ms"
+                ],
+                "additionalProperties": false,
+                "description": "Cut a clip in two at a timeline time. The clip keeps the left part and its id, and the right part is a new clip. Linked clips are cut too. Without clip_id every clip under that time is cut, on every unlocked track."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "delete_clips"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "ripple": {
+                    "default": "none",
+                    "description": "What closes the hole: nothing, the later clips of the same tracks, or the whole timeline (which keeps tracks in sync with each other).",
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "track",
+                      "all_tracks"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Delete clips and the clips linked to them. To remove only the sound of a video, unlink_clip first."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "duplicate_clips"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "ref": {
+                    "description": "Name for the copy of the first clip.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Copy clips with everything set on them, and the clips linked to them. The copies keep their spacing and start at at_ms, or right after the originals."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "close_gaps"
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "at_ms": {
+                    "description": "Close only the gap around this time. Default: every gap.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "additionalProperties": false,
+                "description": "Remove empty stretches. With track_id only that track moves, whatever is linked to it, and the space before its first clip stays. Without, only stretches empty on every track at once are removed, and all tracks move together, so nothing goes out of sync."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_speed"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "speed": {
+                    "description": "1 = normal, 2 = twice as fast.",
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 8
+                  },
+                  "duration_ms": {
+                    "description": "Set the speed that makes the clip last this long.",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400000
+                  },
+                  "ramp": {
+                    "description": "Varying speed over the clip, multiplied by speed. A ramped clip is silent. null removes it.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "slowDown",
+                          "speedUp",
+                          "highlight",
+                          "whip"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Change how fast a clip plays, linked sound included. Its length changes with it, the pitch of its sound too, and the clips after it do not move."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "link_clips"
+                  },
+                  "clip_ids": {
+                    "minItems": 2,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Tie clips together so that they move, split and delete as one."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "unlink_clip"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Untie a clip from everything linked to it, so that picture and sound can be cut separately."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5000
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000,
+                    "description": "Start on the timeline."
+                  },
+                  "duration_ms": {
+                    "default": 3000,
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400000
+                  },
+                  "track_id": {
+                    "description": "Default: the topmost track that is free then, or a new one on top.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "size": {
+                    "description": "Font size as a fraction of the frame height. Default 0.08.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1
+                  },
+                  "font": {
+                    "type": "string",
+                    "enum": [
+                      "archivo",
+                      "inter",
+                      "anton",
+                      "bebas",
+                      "playfair",
+                      "caveat"
+                    ]
+                  },
+                  "align": {
+                    "type": "string",
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ]
+                  },
+                  "width": {
+                    "description": "Wrap width as a fraction of the frame. Default 0.9.",
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 1
+                  },
+                  "bold": {
+                    "type": "boolean"
+                  },
+                  "outline": {
+                    "description": "Dark outline, for text over footage.",
+                    "type": "boolean"
+                  },
+                  "background": {
+                    "description": "Dark box behind the text.",
+                    "type": "boolean"
+                  },
+                  "x": {
+                    "description": "Centre, 0 = left edge, 1 = right edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "y": {
+                    "description": "Centre, 0 = top edge, 1 = bottom edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "text",
+                  "at_ms"
+                ],
+                "additionalProperties": false,
+                "description": "Add a title or any text over the picture. New lines are kept."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_solid"
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000,
+                    "description": "Start on the timeline."
+                  },
+                  "duration_ms": {
+                    "default": 3000,
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400000
+                  },
+                  "track_id": {
+                    "description": "Default: the topmost track that is free then, or a new one on top.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "color": {
+                    "default": "#000000",
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "color2": {
+                    "description": "Second colour: makes it a gradient.",
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "angle": {
+                    "description": "Gradient direction in degrees, 0 = left to right.",
+                    "type": "number",
+                    "minimum": -360,
+                    "maximum": 360
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "at_ms"
+                ],
+                "additionalProperties": false,
+                "description": "Add a full-frame colour or gradient, as a background or a flash. On the topmost free track by default, so it covers what is below: to use it as a background, put it on a track at the bottom."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_shape"
+                  },
+                  "shape": {
+                    "type": "string",
+                    "enum": [
+                      "rect",
+                      "ellipse",
+                      "polygon"
+                    ]
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000,
+                    "description": "Start on the timeline."
+                  },
+                  "duration_ms": {
+                    "default": 3000,
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400000
+                  },
+                  "track_id": {
+                    "description": "Default: the topmost track that is free then, or a new one on top.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "x": {
+                    "description": "Centre, 0 = left edge, 1 = right edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "y": {
+                    "description": "Centre, 0 = top edge, 1 = bottom edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "w": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 4,
+                    "description": "Width as a fraction of the frame width."
+                  },
+                  "h": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 4,
+                    "description": "Height as a fraction of the frame height."
+                  },
+                  "fill": {
+                    "default": "#ffffff",
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "stroke": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "stroke_width": {
+                    "description": "Fraction of the frame height. Default 0.005 when there is a stroke.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.2
+                  },
+                  "radius": {
+                    "default": 0,
+                    "description": "Corner radius of a rect, fraction of its shorter side.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.5
+                  },
+                  "sides": {
+                    "default": 6,
+                    "description": "Polygon only.",
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 12
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "shape",
+                  "at_ms",
+                  "w",
+                  "h"
+                ],
+                "additionalProperties": false,
+                "description": "Draw a rectangle, an ellipse or a regular polygon over the picture."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_captions"
+                  },
+                  "cues": {
+                    "minItems": 1,
+                    "maxItems": 5000,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "start_ms": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 86400000
+                        },
+                        "end_ms": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 86400000
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "align": {
+                          "type": "string",
+                          "enum": [
+                            "left",
+                            "center",
+                            "right"
+                          ]
+                        },
+                        "position": {
+                          "description": "Default bottom.",
+                          "type": "string",
+                          "enum": [
+                            "top",
+                            "middle",
+                            "bottom"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "start_ms",
+                        "end_ms",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "link_to_asset_id": {
+                    "description": "Asset the captions belong to: they are linked to its first clip and move with it.",
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "size": {
+                    "description": "Font size as a fraction of the frame height. Default 0.08.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1
+                  },
+                  "font": {
+                    "type": "string",
+                    "enum": [
+                      "archivo",
+                      "inter",
+                      "anton",
+                      "bebas",
+                      "playfair",
+                      "caveat"
+                    ]
+                  },
+                  "align": {
+                    "type": "string",
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ]
+                  },
+                  "width": {
+                    "description": "Wrap width as a fraction of the frame. Default 0.9.",
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 1
+                  },
+                  "bold": {
+                    "type": "boolean"
+                  },
+                  "outline": {
+                    "description": "Dark outline, for text over footage.",
+                    "type": "boolean"
+                  },
+                  "background": {
+                    "description": "Dark box behind the text.",
+                    "type": "boolean"
+                  },
+                  "ref": {
+                    "description": "Name for the caption track.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "cues"
+                ],
+                "additionalProperties": false,
+                "description": "Add subtitles as a new track of text clips, styled and placed for the aspect ratio. Times are timeline times. Give every cue in one operation."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_text"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 5000
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "size": {
+                    "description": "Font size as a fraction of the frame height. Default 0.08.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1
+                  },
+                  "font": {
+                    "type": "string",
+                    "enum": [
+                      "archivo",
+                      "inter",
+                      "anton",
+                      "bebas",
+                      "playfair",
+                      "caveat"
+                    ]
+                  },
+                  "align": {
+                    "type": "string",
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ]
+                  },
+                  "width": {
+                    "description": "Wrap width as a fraction of the frame. Default 0.9.",
+                    "type": "number",
+                    "minimum": 0.05,
+                    "maximum": 1
+                  },
+                  "bold": {
+                    "type": "boolean"
+                  },
+                  "outline": {
+                    "description": "Dark outline, for text over footage.",
+                    "type": "boolean"
+                  },
+                  "background": {
+                    "description": "Dark box behind the text.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Change the words or the style of text clips, captions included. Fields left out stay."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_audio"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "volume_db": {
+                    "type": "number",
+                    "minimum": -48,
+                    "maximum": 12,
+                    "description": "Volume in dB, 0 = unchanged. -48 is silence, 12 the maximum."
+                  },
+                  "pan": {
+                    "description": "-1 left, 1 right.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "mono": {
+                    "description": "Both channels on both sides, for a one-sided recording.",
+                    "type": "boolean"
+                  },
+                  "fade_in_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "fade_out_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "effects": {
+                    "description": "The whole effect chain, replacing the current one. [] removes it.",
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "leveler",
+                            "voice",
+                            "bass",
+                            "reverb",
+                            "echo"
+                          ]
+                        },
+                        "amount": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "amount"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Set how clips sound. On a video clip this applies to its linked audio clips. Fields left out stay. measure_loudness tells whether a mix lands at a platform's level."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_transform"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "framing": {
+                    "description": "\"fit\" shows the whole picture with bars, \"fill\" covers the frame and crops. Both centre and straighten it.",
+                    "type": "string",
+                    "enum": [
+                      "fit",
+                      "fill"
+                    ]
+                  },
+                  "x": {
+                    "description": "Centre, 0 = left edge, 1 = right edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "y": {
+                    "description": "Centre, 0 = top edge, 1 = bottom edge. Default 0.5.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "scale": {
+                    "description": "1 = the whole picture fits inside the frame.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 20
+                  },
+                  "scale_x": {
+                    "description": "Extra horizontal stretch. 1 = none.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 20
+                  },
+                  "scale_y": {
+                    "description": "Extra vertical stretch. 1 = none.",
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 20
+                  },
+                  "rotation": {
+                    "description": "Degrees, clockwise.",
+                    "type": "number",
+                    "minimum": -3600,
+                    "maximum": 3600
+                  },
+                  "crop": {
+                    "description": "Part of the source to keep, as fractions from its top left corner.",
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.98
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.98
+                      },
+                      "w": {
+                        "type": "number",
+                        "minimum": 0.02,
+                        "maximum": 1
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0.02,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "opacity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "fade_in_ms": {
+                    "description": "Fade from transparent, or from black on the bottom track.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "fade_out_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Place clips in the frame: position, size, rotation, crop, opacity, picture fades. Fields left out stay. A field set here stops being keyframed. framing is applied first, then the other fields."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_color"
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "reset": {
+                    "description": "Start from an ungraded clip.",
+                    "type": "boolean"
+                  },
+                  "brightness": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "contrast": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "saturation": {
+                    "description": "-1 is black and white.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "temperature": {
+                    "description": "-1 cold, 1 warm.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "tint": {
+                    "description": "-1 green, 1 magenta.",
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1
+                  },
+                  "vignette": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "blur": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "sharpen": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "chroma_key": {
+                    "description": "Make a colour transparent (green screen), showing the tracks below. {} keys pure green.",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "color": {
+                            "default": "#00ff00",
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "similarity": {
+                            "default": 0.4,
+                            "description": "How wide a range of the colour goes.",
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          },
+                          "smoothness": {
+                            "default": 0.1,
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          },
+                          "spill": {
+                            "default": 0.5,
+                            "description": "How much of its reflection on the subject to remove.",
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "lut_id": {
+                    "description": "A LUT of the project, listed by get_project.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lut_intensity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "curves": {
+                    "description": "Tone curves replacing the current ones, points from {x:0,y:0} to {x:1,y:1}.",
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "master": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "r": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "g": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "b": {
+                            "minItems": 2,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_ids"
+                ],
+                "additionalProperties": false,
+                "description": "Grade clips. 0 is neutral for every slider. Fields left out stay, null removes what is set. A slider set here stops being keyframed. apply_effect has ready-made looks."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_keyframes"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "property": {
+                    "type": "string",
+                    "enum": [
+                      "x",
+                      "y",
+                      "scale",
+                      "scaleX",
+                      "scaleY",
+                      "rotation",
+                      "opacity",
+                      "brightness",
+                      "contrast",
+                      "saturation",
+                      "temperature",
+                      "tint",
+                      "vignette",
+                      "blur",
+                      "sharpen"
+                    ]
+                  },
+                  "keyframes": {
+                    "maxItems": 2000,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "at_ms": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 86400000,
+                          "description": "From the start of the clip, not of the timeline."
+                        },
+                        "value": {
+                          "type": "number"
+                        },
+                        "ease": {
+                          "description": "How the value travels to the next keyframe. Default inOut, hold jumps.",
+                          "type": "string",
+                          "enum": [
+                            "linear",
+                            "in",
+                            "out",
+                            "inOut",
+                            "hold"
+                          ]
+                        },
+                        "bezier": {
+                          "description": "Custom curve [x1,y1,x2,y2], as in CSS cubic-bezier.",
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -2,
+                              "maximum": 3
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -2,
+                              "maximum": 3
+                            }
+                          ],
+                          "items": false,
+                          "minItems": 4,
+                          "maxItems": 4
+                        }
+                      },
+                      "required": [
+                        "at_ms",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "[] stops the animation and keeps the last value."
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id",
+                  "property",
+                  "keyframes"
+                ],
+                "additionalProperties": false,
+                "description": "Animate one property of a clip, replacing the keyframes it had. Example, a slow push in: property \"scale\", keyframes [{\"at_ms\":0,\"value\":1},{\"at_ms\":4000,\"value\":1.15}]. Units are those of set_transform and set_color."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_mask"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "mask": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "shape": {
+                            "type": "string",
+                            "enum": [
+                              "rect",
+                              "ellipse",
+                              "path"
+                            ]
+                          },
+                          "x": {
+                            "default": 0.5,
+                            "description": "Centre, fraction of the frame.",
+                            "type": "number",
+                            "minimum": -5,
+                            "maximum": 6
+                          },
+                          "y": {
+                            "default": 0.5,
+                            "type": "number",
+                            "minimum": -5,
+                            "maximum": 6
+                          },
+                          "w": {
+                            "default": 0.5,
+                            "description": "Width, fraction of the frame.",
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 4
+                          },
+                          "h": {
+                            "default": 0.5,
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "maximum": 4
+                          },
+                          "path": {
+                            "description": "Closed outline for shape \"path\", in fractions of the frame. in and out are bezier handles.",
+                            "minItems": 3,
+                            "maxItems": 500,
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "x": {
+                                  "type": "number",
+                                  "minimum": -5,
+                                  "maximum": 6
+                                },
+                                "y": {
+                                  "type": "number",
+                                  "minimum": -5,
+                                  "maximum": 6
+                                },
+                                "in": {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number",
+                                      "minimum": -5,
+                                      "maximum": 6
+                                    },
+                                    "y": {
+                                      "type": "number",
+                                      "minimum": -5,
+                                      "maximum": 6
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "out": {
+                                  "type": "object",
+                                  "properties": {
+                                    "x": {
+                                      "type": "number",
+                                      "minimum": -5,
+                                      "maximum": 6
+                                    },
+                                    "y": {
+                                      "type": "number",
+                                      "minimum": -5,
+                                      "maximum": 6
+                                    }
+                                  },
+                                  "required": [
+                                    "x",
+                                    "y"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "feather": {
+                            "description": "Softness of the edge, fraction of the frame height.",
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          },
+                          "invert": {
+                            "description": "The outside of the shape instead.",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "shape"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null removes the mask."
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id",
+                  "mask"
+                ],
+                "additionalProperties": false,
+                "description": "Show only the part of a clip inside a shape, for a split screen or a cut-out. The shape is fixed to the frame, not to the footage."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_redaction"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "mode": {
+                    "default": "blur",
+                    "type": "string",
+                    "enum": [
+                      "blur",
+                      "pixelate"
+                    ]
+                  },
+                  "amount": {
+                    "default": 0.7,
+                    "description": "Strength. Under 0.5 can stay readable.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "shape": {
+                    "default": "ellipse",
+                    "type": "string",
+                    "enum": [
+                      "rect",
+                      "ellipse",
+                      "path"
+                    ]
+                  },
+                  "x": {
+                    "default": 0.5,
+                    "description": "Centre, fraction of the frame.",
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "y": {
+                    "default": 0.5,
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 6
+                  },
+                  "w": {
+                    "default": 0.25,
+                    "description": "Width, fraction of the frame.",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 4
+                  },
+                  "h": {
+                    "default": 0.25,
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 4
+                  },
+                  "path": {
+                    "description": "Closed outline for shape \"path\", in fractions of the frame. in and out are bezier handles.",
+                    "minItems": 3,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": -5,
+                          "maximum": 6
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": -5,
+                          "maximum": 6
+                        },
+                        "in": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": -5,
+                              "maximum": 6
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": -5,
+                              "maximum": 6
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "out": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": -5,
+                              "maximum": 6
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": -5,
+                              "maximum": 6
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "feather": {
+                    "description": "Softness of the edge, fraction of the frame height.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "invert": {
+                    "description": "The outside of the shape instead.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Hide a face, a plate or a name: blur or pixelate a region of a clip for its whole length. The region does not follow what moves, so split the clip or size it generously, and check with preview_frames."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "remove_redaction"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Clip id, or \"$ref\" of an earlier operation."
+                  },
+                  "redaction_id": {
+                    "description": "Listed by get_clips. Omit to remove all.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id"
+                ],
+                "additionalProperties": false,
+                "description": "Remove a redaction of a clip, or all of them."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_transition"
+                  },
+                  "clip_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "The second clip of the pair."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "dissolve",
+                      "dipBlack",
+                      "dipWhite",
+                      "slideLeft",
+                      "slideRight",
+                      "slideUp",
+                      "slideDown",
+                      "wipe",
+                      "zoom"
+                    ]
+                  },
+                  "duration_ms": {
+                    "description": "Default 500.",
+                    "type": "number",
+                    "minimum": 40,
+                    "maximum": 10000
+                  }
+                },
+                "required": [
+                  "op",
+                  "clip_id",
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "Set how a clip comes in from the one before it on its track. Where the two only touch, the clip slides back over its predecessor to make room, linked sound included, which leaves a hole after it. Where they already overlap, only the style changes. To remove a transition, move the clip back out of the overlap."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "apply_effect"
+                  },
+                  "effect": {
+                    "type": "string",
+                    "enum": [
+                      "bw",
+                      "warm",
+                      "cool",
+                      "vintage",
+                      "vivid",
+                      "blur",
+                      "vignette",
+                      "sharpen",
+                      "punchIn",
+                      "kenBurns",
+                      "leveler",
+                      "voice",
+                      "bass",
+                      "reverb",
+                      "echo"
+                    ]
+                  },
+                  "clip_ids": {
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "op",
+                  "effect"
+                ],
+                "additionalProperties": false,
+                "description": "Apply a ready-made effect to clips, or to a whole track at once. Pictures: bw, warm, cool, vintage, vivid (looks, replacing the grade), blur, vignette, sharpen, punchIn, kenBurns. Sound: leveler, voice, bass, reverb, echo."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_track"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "video",
+                      "audio"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "index": {
+                    "description": "Position from the top.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "kind"
+                ],
+                "additionalProperties": false,
+                "description": "Add an empty track. A video track goes on top, over everything, unless index says otherwise. Track 0 is the topmost picture."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "update_track"
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "name": {
+                    "description": "\"\" goes back to the default name.",
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  },
+                  "hidden": {
+                    "type": "boolean"
+                  },
+                  "solo": {
+                    "type": "boolean"
+                  },
+                  "locked": {
+                    "type": "boolean"
+                  },
+                  "volume_db": {
+                    "type": "number",
+                    "minimum": -48,
+                    "maximum": 12,
+                    "description": "Volume in dB, 0 = unchanged. -48 is silence, 12 the maximum."
+                  },
+                  "opacity": {
+                    "description": "Video tracks only.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "op",
+                  "track_id"
+                ],
+                "additionalProperties": false,
+                "description": "Rename a track, or set its state and levels. A muted track is silent, a hidden one is not drawn, solo silences or hides the others of its kind. A locked track refuses every change to its clips."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "remove_track"
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "op",
+                  "track_id"
+                ],
+                "additionalProperties": false,
+                "description": "Remove a track and every clip on it. Clips linked to them on other tracks stay."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "move_track"
+                  },
+                  "track_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "New position from the top."
+                  }
+                },
+                "required": [
+                  "op",
+                  "track_id",
+                  "index"
+                ],
+                "additionalProperties": false,
+                "description": "Change the stacking order. Track 0 is drawn over the others."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "add_marker"
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "label": {
+                    "default": "",
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "color": {
+                    "type": "string",
+                    "enum": [
+                      "cyan",
+                      "red",
+                      "amber",
+                      "green",
+                      "violet",
+                      "pink"
+                    ]
+                  },
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "op",
+                  "at_ms"
+                ],
+                "additionalProperties": false,
+                "description": "Mark a moment of the timeline, for the user or for later operations."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "update_marker"
+                  },
+                  "marker_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "at_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "color": {
+                    "type": "string",
+                    "enum": [
+                      "cyan",
+                      "red",
+                      "amber",
+                      "green",
+                      "violet",
+                      "pink"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "marker_id"
+                ],
+                "additionalProperties": false,
+                "description": "Move, rename or recolour a marker."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "remove_markers"
+                  },
+                  "marker_ids": {
+                    "minItems": 1,
+                    "maxItems": 5000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "all": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "additionalProperties": false,
+                "description": "Remove markers by id, or every marker of the timeline."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "set_aspect_ratio"
+                  },
+                  "aspect_ratio": {
+                    "type": "string",
+                    "enum": [
+                      "16:9",
+                      "9:16",
+                      "1:1",
+                      "4:5"
+                    ]
+                  },
+                  "framing": {
+                    "default": "fill",
+                    "description": "\"fill\" covers the new frame and crops, \"fit\" keeps the whole picture with bars.",
+                    "type": "string",
+                    "enum": [
+                      "fill",
+                      "fit"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "aspect_ratio"
+                ],
+                "additionalProperties": false,
+                "description": "Change the shape of the video. Clips nobody framed by hand are reframed, and the others keep their framing: check them with preview_frames."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "rename_project"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "op",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Name the project."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "remove_asset"
+                  },
+                  "asset_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "asset_id"
+                ],
+                "additionalProperties": false,
+                "description": "Take an asset out of the project, with every clip that uses it. The file on disk is not touched."
+              }
+            ]
+          },
+          "description": "Applied in order, each seeing the result of the one before."
+        },
+        "composition_id": {
+          "description": "Composition that new clips, tracks and markers go into. Default: the main timeline.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Work everything out and report it, but change nothing. The ids it reports are not real.",
+          "type": "boolean"
+        },
+        "summary": {
+          "description": "What this edit does, in a few words, shown to the user next to an Undo button.",
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "history",
+    "title": "Undo or redo",
+    "description": "Step back or forward through the project's history. One edit_timeline call is one step. In a project the user has open, their own edits are steps too: undo only what you just did.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "undo",
+            "redo"
+          ]
+        },
+        "steps": {
+          "default": 1,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "preview_frames",
+    "title": "Look at the timeline",
+    "description": "Render frames of the timeline exactly as the export would, and return them as pictures. Use it to check an edit: framing, text, transitions, order of the tracks.\n\nGive times_ms, or a count spread evenly over range (default: the whole timeline). Up to 12 separate pictures, or up to 36 on one labelled contact sheet.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "times_ms": {
+          "minItems": 1,
+          "maxItems": 36,
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400000
+          }
+        },
+        "count": {
+          "description": "Default 6.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36
+        },
+        "range": {
+          "type": "object",
+          "properties": {
+            "start_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            },
+            "end_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "start_ms",
+            "end_ms"
+          ],
+          "additionalProperties": false
+        },
+        "contact_sheet": {
+          "description": "One picture with all the frames. Default: true above 4 frames.",
+          "type": "boolean"
+        },
+        "max_side": {
+          "default": 1024,
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 2048,
+          "description": "Longest side of each returned picture in pixels."
+        },
+        "composition_id": {
+          "description": "Look at a composition on its own.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "inspect_media",
+    "title": "Inspect a source file",
+    "description": "What is in an asset before it is cut: metadata and audio tracks always, and on request its silences, its level over time and pictures sampled across it. Times are source times, ready for source_in_ms and source_out_ms.\n\nTo cut the pauses out of a recording: ask for silences, then add_clip one source range per stretch between them.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string"
+        },
+        "range": {
+          "description": "Part of the source to look at. Default: all of it.",
+          "type": "object",
+          "properties": {
+            "start_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            },
+            "end_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "start_ms",
+            "end_ms"
+          ],
+          "additionalProperties": false
+        },
+        "audio_track_index": {
+          "description": "Which audio track to listen to, by the index listed here. Default: the first.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "silences": {
+          "description": "Find the silent stretches. {} uses the defaults.",
+          "type": "object",
+          "properties": {
+            "threshold_db": {
+              "default": -40,
+              "description": "Quieter than this is silence.",
+              "type": "number",
+              "minimum": -90,
+              "maximum": -5
+            },
+            "min_ms": {
+              "default": 500,
+              "description": "Shorter pauses are ignored.",
+              "type": "number",
+              "minimum": 50,
+              "maximum": 60000
+            }
+          },
+          "additionalProperties": false
+        },
+        "levels": {
+          "description": "Average and peak level over time, in dBFS. {} gives 60 points.",
+          "type": "object",
+          "properties": {
+            "points": {
+              "default": 60,
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 500
+            }
+          },
+          "additionalProperties": false
+        },
+        "frames": {
+          "description": "One contact sheet of the picture, labelled with source times. {} gives 12 frames.",
+          "type": "object",
+          "properties": {
+            "count": {
+              "default": 12,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36
+            },
+            "max_side": {
+              "default": 1280,
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 2048,
+              "description": "Longest side of each returned picture in pixels."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "asset_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "measure_loudness",
+    "title": "Measure loudness",
+    "description": "Loudness of the mix as it plays, with every volume, fade and effect, over the main timeline or a range of it. Platforms play at -14 LUFS. An export can bring the mix there by itself, so correct clips only against each other.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "range": {
+          "type": "object",
+          "properties": {
+            "start_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            },
+            "end_ms": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "start_ms",
+            "end_ms"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_options",
+    "title": "List what can be used",
+    "description": "Names and ranges to use in other tools: export presets and native sizes for the project's aspect ratio, effects, transitions, fonts, sound effects, keyframe properties and limits.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  }
+]

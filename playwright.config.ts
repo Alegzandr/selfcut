@@ -38,7 +38,7 @@ const RENDER_SPECS = [
   /probe.*\.spec\.ts/,
 ];
 
-// Two families are kept out of the default run.
+// Three families are kept out of the default run.
 //
 // `prod-*` specs test what only exists in a build (the COOP/COEP service
 // worker, which is skipped in dev): they run against `vite preview` from
@@ -53,9 +53,11 @@ const RENDER_SPECS = [
 // `PROBE=1` is what lets one be run by hand: without it the pattern below
 // hides them from `npx playwright test e2e/probeSliceRate.spec.ts` too, which
 // is the very invocation their headers document.
-const EXCLUDED = process.env.PROBE
-  ? [/prod-.*\.spec\.ts/]
-  : [/prod-.*\.spec\.ts/, /probe.*\.spec\.ts/];
+//
+// `companion-*` specs drive the native Companion, so they need the Rust binary
+// built first: they run from playwright.companion.config.ts.
+const ELSEWHERE = [/prod-.*\.spec\.ts/, /companion-.*\.spec\.ts/];
+const EXCLUDED = process.env.PROBE ? ELSEWHERE : [...ELSEWHERE, /probe.*\.spec\.ts/];
 
 export default defineConfig({
   testDir: 'e2e',

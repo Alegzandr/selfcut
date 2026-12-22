@@ -1,5 +1,5 @@
 import type { StoreSet, StoreGet, SliceHelpers } from '../sliceHelpers';
-import type { ClipPatch, EditorState } from '../editorState';
+import type { ClipPatch, EditorState, MediaPlacement } from '../editorState';
 import {
   Clip,
   ClipAnimation,
@@ -10,6 +10,7 @@ import {
   ClipTransform,
   MaskMotion,
   MaskMotionProp,
+  MediaAsset,
   MediaClip,
   Project,
   Track,
@@ -47,6 +48,7 @@ import type { TrackHost } from '../projectOps';
 import { uid } from '../../lib/id';
 import { razorClip } from '../razor';
 import {
+  NEW_TRACK_TARGET,
   ensureTrack,
   findClip,
   insertTrack,
@@ -102,7 +104,7 @@ function buildAudioClip(
   assetId: string,
   trackId: string,
   start: number,
-  durationMs: number,
+  source: { inMs: number; outMs: number },
   linkId: string,
   audioTrackIndex: number,
 ): Clip {
@@ -112,8 +114,8 @@ function buildAudioClip(
     assetId,
     trackId,
     timelineStartMs: start,
-    sourceInMs: 0,
-    sourceOutMs: durationMs,
+    sourceInMs: source.inMs,
+    sourceOutMs: source.outMs,
     speed: 1,
     volume: 1,
     fadeInMs: 0,
@@ -122,6 +124,40 @@ function buildAudioClip(
     audioTrackIndex,
   };
 }
+
+/** The part of an asset a placement asks for: the whole of it by default. */
+function sourceWindow(asset: MediaAsset, options?: MediaPlacement): { inMs: number; outMs: number } {
+  return { inMs: options?.sourceInMs ?? 0, outMs: options?.sourceOutMs ?? asset.durationMs };
+}
+
+/**
+ * Lay a generated clip (title, solid, shape) on its lane and return the lane.
+ *
+ * Topmost video track with the interval free: these are overlays, and one must
+ * not crossfade with the footage it sits on. Otherwise a new track is stacked at
+ * the top so the overlay is visible without reordering. A lane asked for by name
+ * is taken as it is, and `NEW_TRACK_TARGET` always opens one.
+ */
+function overlayTrack(host: TrackHost, start: number, durMs: number, trackId?: string): Track {
+  const named = trackId ? host.tracks.find((t) => t.id === trackId && t.kind === 'video') : undefined;
+  if (named) return named;
+  const free =
+    trackId === NEW_TRACK_TARGET
+      ? undefined
+      : host.tracks.find(
+          (t) =>
+            t.kind === 'video' &&
+            !t.locked &&
+            t.clips.every((c) => clipEndMs(c) <= start || c.timelineStartMs >= start + durMs),
+        );
+  if (free) return free;
+  const track: Track = { id: uid('track'), kind: 'video', clips: [] };
+  insertTrack(host, track, { atTop: true });
+  return track;
+}
+
+/** How long a generated clip lasts when nobody says. */
+const GENERATED_CLIP_MS = 3000;
 
 /**
  * The lowest start among clips, so a group shift can be clamped as one
@@ -164,7 +200,8 @@ function sourceOffsetAt(clip: Clip, localMs: number): number {
   return sourceOffsetAtTimeline(clip, localMs);
 }
 
-function localAtSourceOffset(clip: Clip, offsetMs: number): number {
+/** Clip-local time (ms) at which a source offset plays: the inverse of `sourceOffsetAt`. */
+export function localAtSourceOffset(clip: Clip, offsetMs: number): number {
   if (!hasVelocity(clip) || clip.velocityLocked) return offsetMs / clip.speed;
   if (offsetMs < 0) return offsetMs / rateAt(clip, 0);
   const span = clip.sourceOutMs - clip.sourceInMs;
@@ -338,7 +375,7 @@ export function createClipsSlice(
   };
 
   return {
-    addClipFromAsset: (assetId) => {
+    addClipFromAsset: (assetId, options) => {
       const asset = get().assets[assetId];
       if (!asset) return;
       // A video that carries audio lands as an A/V-linked group: the picture on a
@@ -349,7 +386,9 @@ export function createClipsSlice(
       // Undecodable tracks get no lane: they would lay down a silent clip with
       // no waveform. Transcoding one adds its lane afterwards.
       const audioTracks = asset.audioTracks.filter(isTrackPlayable);
-      const splitAudio = asset.kind === 'video' && audioTracks.length > 0;
+      const silent = options?.withAudio === false;
+      const splitAudio = asset.kind === 'video' && audioTracks.length > 0 && !silent;
+      const source = sourceWindow(asset, options);
       let newClipId = '';
       withHistory((p) => {
         const trackEnd = (t: Track) => t.clips.reduce((max, c) => Math.max(max, clipEndMs(c)), 0);
@@ -367,10 +406,10 @@ export function createClipsSlice(
           assetId,
           trackId: track.id,
           timelineStartMs: start,
-          sourceInMs: 0,
-          sourceOutMs: asset.durationMs,
+          sourceInMs: source.inMs,
+          sourceOutMs: source.outMs,
           speed: 1,
-          volume: 1,
+          volume: silent ? 0 : 1,
           fadeInMs: 0,
           fadeOutMs: 0,
           ...(linkId ? { linkId } : {}),
@@ -380,7 +419,7 @@ export function createClipsSlice(
         if (splitAudio && linkId) {
           audioTracks.forEach((info, i) => {
             audioLanes[i]!.clips.push(
-              buildAudioClip(assetId, audioLanes[i]!.id, start, asset.durationMs, linkId, info.index),
+              buildAudioClip(assetId, audioLanes[i]!.id, start, source, linkId, info.index),
             );
           });
         }
@@ -388,11 +427,13 @@ export function createClipsSlice(
       set({ selectedClipId: newClipId, selectedClipIds: [newClipId] });
     },
 
-    addClipFromAssetAt: (assetId, timelineMs, targetTrackId) => {
+    addClipFromAssetAt: (assetId, timelineMs, targetTrackId, options) => {
       const asset = get().assets[assetId];
       if (!asset) return;
       const audioTracks = asset.audioTracks.filter(isTrackPlayable);
-      const splitAudio = asset.kind === 'video' && audioTracks.length > 0;
+      const silent = options?.withAudio === false;
+      const splitAudio = asset.kind === 'video' && audioTracks.length > 0 && !silent;
+      const source = sourceWindow(asset, options);
       const newClipId = uid('clip');
       const start = Math.max(0, timelineMs);
       // The dropped clip keeps its position (priority) when overlaps settle.
@@ -405,10 +446,10 @@ export function createClipsSlice(
           assetId,
           trackId: track.id,
           timelineStartMs: start,
-          sourceInMs: 0,
-          sourceOutMs: asset.durationMs,
+          sourceInMs: source.inMs,
+          sourceOutMs: source.outMs,
           speed: 1,
-          volume: 1,
+          volume: silent ? 0 : 1,
           fadeInMs: 0,
           fadeOutMs: 0,
           ...(linkId ? { linkId } : {}),
@@ -419,7 +460,7 @@ export function createClipsSlice(
           audioTracks.forEach((info, i) => {
             const lane = ensureAudioLane(host(p), i);
             lane.clips.push(
-              buildAudioClip(assetId, lane.id, start, asset.durationMs, linkId, info.index),
+              buildAudioClip(assetId, lane.id, start, source, linkId, info.index),
             );
           });
         }
@@ -466,38 +507,25 @@ export function createClipsSlice(
               assetId,
               laneTrack.id,
               clip.timelineStartMs,
-              asset.durationMs,
+              // The picture clip's trim, and its speed below, or the sound would
+              // run against a cut made before the track existed.
+              { inMs: clip.sourceInMs, outMs: clip.sourceOutMs },
               linkId,
               audioTrackIndex,
             ),
-            // Match the picture clip's trim and speed, or the sound would run
-            // against a cut made before the track existed.
-            sourceInMs: clip.sourceInMs,
-            sourceOutMs: clip.sourceOutMs,
             speed: clip.speed,
           });
         }
       });
     },
 
-    addTextClip: () => {
+    addTextClip: (options) => {
       const { currentTimeMs } = get();
       const newClipId = uid('clip');
-      const durMs = 3000;
+      const durMs = options?.durationMs ?? GENERATED_CLIP_MS;
       withHistory((p) => {
         const start = Math.max(0, currentTimeMs);
-        // Topmost video track with the interval free - a text clip is an overlay,
-        // it must not crossfade with the footage it sits on. Otherwise stack a
-        // new track at the top so the overlay is visible without reordering.
-        let track = lanes(p).find(
-          (t) =>
-            t.kind === 'video' &&
-            t.clips.every((c) => clipEndMs(c) <= start || c.timelineStartMs >= start + durMs),
-        );
-        if (!track) {
-          track = { id: uid('track'), kind: 'video', clips: [] };
-          insertTrack(host(p), track, { atTop: true });
-        }
+        const track = overlayTrack(host(p), start, durMs, options?.trackId);
         track.clips.push({
           kind: 'text',
           id: newClipId,
@@ -516,23 +544,13 @@ export function createClipsSlice(
       set({ selectedClipId: newClipId, selectedClipIds: [newClipId] });
     },
 
-    addSolidClip: (kind) => {
+    addSolidClip: (kind, options) => {
       const { currentTimeMs } = get();
       const newClipId = uid('clip');
-      const durMs = 3000;
+      const durMs = options?.durationMs ?? GENERATED_CLIP_MS;
       withHistory((p) => {
         const start = Math.max(0, currentTimeMs);
-        // Overlay: topmost free video lane, or a fresh track at the top so the
-        // new clip is visible without the user reordering tracks.
-        let track = lanes(p).find(
-          (t) =>
-            t.kind === 'video' &&
-            t.clips.every((c) => clipEndMs(c) <= start || c.timelineStartMs >= start + durMs),
-        );
-        if (!track) {
-          track = { id: uid('track'), kind: 'video', clips: [] };
-          insertTrack(host(p), track, { atTop: true });
-        }
+        const track = overlayTrack(host(p), start, durMs, options?.trackId);
         track.clips.push({
           kind: 'solid',
           id: newClipId,
@@ -554,25 +572,13 @@ export function createClipsSlice(
       set({ selectedClipId: newClipId, selectedClipIds: [newClipId] });
     },
 
-    addShapeClip: (shape, center) => {
+    addShapeClip: (shape, center, options) => {
       const { currentTimeMs } = get();
       const newClipId = uid('clip');
-      const durMs = 3000;
+      const durMs = options?.durationMs ?? GENERATED_CLIP_MS;
       withHistory((p) => {
         const start = Math.max(0, currentTimeMs);
-        // Shapes are overlays: they belong on top of whatever is already at the
-        // playhead, so take the first free lane from the top rather than
-        // reusing a busy one. When none is free, stack a fresh track at the
-        // top so the shape is visible without reordering.
-        let track = lanes(p).find(
-          (t) =>
-            t.kind === 'video' &&
-            t.clips.every((c) => clipEndMs(c) <= start || c.timelineStartMs >= start + durMs),
-        );
-        if (!track) {
-          track = { id: uid('track'), kind: 'video', clips: [] };
-          insertTrack(host(p), track, { atTop: true });
-        }
+        const track = overlayTrack(host(p), start, durMs, options?.trackId);
         track.clips.push({
           kind: 'shape',
           id: newClipId,
@@ -1571,7 +1577,7 @@ export function createClipsSlice(
       announce('a11y.announce.deleted', { count: targets.length });
     },
 
-    duplicateClips: (clipIds) => {
+    duplicateClips: (clipIds, atMs) => {
       const project = get().project;
       // Whole linked groups, deduped: duplicating half an A/V pair would leave
       // an orphan audio clip behind.
@@ -1587,7 +1593,8 @@ export function createClipsSlice(
       // internal shape (one clip: right after itself, as before).
       const clips = [...ids].map((id) => findClip(project, id)!.clip);
       const shiftMs =
-        Math.max(...clips.map(clipEndMs)) - Math.min(...clips.map((c) => c.timelineStartMs));
+        (atMs ?? Math.max(...clips.map(clipEndMs))) -
+        Math.min(...clips.map((c) => c.timelineStartMs));
 
       // Fresh link ids, so the duplicate is a pair of its own.
       const linkIds = new Map<string, string>();

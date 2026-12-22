@@ -1,10 +1,9 @@
 import { Clip, LoopRegion, MediaAsset, Project } from '../types';
-import { clipEndMs, forEachProjectClip, projectDurationMs } from '../model';
+import { clipEndMs, projectDurationMs } from '../model';
 import { AUDIO_SAMPLE_RATE } from '../app/config';
 import { t } from '../i18n';
 import { audioKey, getAudioRange } from '../media/mediaCache';
 import { AudioSegment, segmentIndexes } from '../media/audioSegments';
-import { decodeImageFile, needsDomRasterization } from '../media/stillImage';
 import { flattenAudibleClips, scheduleProjectAudio } from '../preview/audioMix';
 import { firstUncloneable } from '../lib/cloneable';
 import {
@@ -23,6 +22,7 @@ import { ExportPreset, exportFileName, resolveMp4Preset } from './presets';
 import { MasterChain } from './masterChain';
 import { AUDIO_PREROLL_SECONDS, preRolledSlice } from './audioSlice';
 import { WavWriter } from './handoff/wav';
+import { closeStills, gatherRenderSources, type RenderSources } from './renderSources';
 import { disconnectedSourceNames, exportSpan } from './span';
 import { LoudnessMeter, type LoudnessResult, type MasterNormalization } from '../lib/loudness';
 import { clearRenderPreview, publishRenderFrame } from './renderPreviewBus';
@@ -88,6 +88,11 @@ export interface ExportOptions {
    * pulls; see `MasterChain`.
    */
   normalize?: boolean;
+  /**
+   * Nobody is there to answer a save dialog: an agent asked for this render.
+   * The file comes back as `blob`, whatever the browser could have done.
+   */
+  unattended?: boolean;
 }
 
 export interface ExportResult {
@@ -300,10 +305,9 @@ export function startExport(
     // First await of the run: everything above is synchronous so the picker
     // still runs under the activation of the click that started the export.
     const filename = options?.fileName?.trim() || exportFileName(preset);
-    const picked = await pickExportFile(
-      filename,
-      preset.kind === 'mp3' ? 'audio/mpeg' : 'video/mp4',
-    );
+    const picked = options?.unattended
+      ? null
+      : await pickExportFile(filename, preset.kind === 'mp3' ? 'audio/mpeg' : 'video/mp4');
     let sink: ExportSink | null = picked ? { kind: 'picked', handle: picked } : null;
 
     // No file to write into (Firefox and Safari have no save picker, and the
@@ -388,57 +392,12 @@ export function startExport(
     // Only the video path needs source files and stills; an mp3 export renders
     // entirely from the already-mixed audio, so gathering them for it is pure
     // waste.
-    const files: Record<string, File> = {};
-    const stills: Record<string, ImageBitmap> = {};
-    const rasterStills: string[] = [];
-    if (resolvedPreset.kind === 'mp4') {
-      try {
-        // Every clip in the project, compositions included: a source used only
-        // inside a precomp is still a source the worker has to be handed, and
-        // one missing from this map renders as a black layer in the file.
-        const sources: MediaAsset[] = [];
-        const seen = new Set<string>();
-        forEachProjectClip(project, (clip) => {
-          const asset = assets[clip.assetId];
-          if (asset && !seen.has(asset.id)) {
-            seen.add(asset.id);
-            sources.push(asset);
-          }
-        });
-        for (const asset of sources) {
-          if (canceled) throw new Error(t('errors.export.canceled'));
-          files[asset.id] = asset.file;
-          if (asset.kind !== 'image') continue;
-          // A raster still is NOT decoded here. Its file is already in the
-          // request and crosses to every worker by reference, so the worker
-          // that draws it decodes it, when a frame first shows it. Decoded
-          // here it was ~48 MB per 12 MP photo, held for the whole render,
-          // copied into every worker and copied again at every slice - and
-          // WebKit refuses to make that copy at all.
-          if (!needsDomRasterization(asset.file)) {
-            rasterStills.push(asset.id);
-            continue;
-          }
-          // An SVG is rasterized here (it needs the DOM, unavailable in the
-          // worker) and handed over as a bitmap. One that fails to decode is
-          // skipped: its clips render nothing rather than killing the export.
-          if (!(asset.id in stills)) {
-            try {
-              stills[asset.id] = await decodeImageFile(asset.file);
-            } catch {
-              // Fall through - the worker simply has no bitmap for this asset.
-            }
-          }
-        }
-        if (canceled) throw new Error(t('errors.export.canceled'));
-      } catch (err) {
-        // Release every bitmap decoded before the abort - they are GPU-backed
-        // and are otherwise only ever freed by being transferred to the worker,
-        // so a cancel here would leak one per still, every attempt.
-        for (const bitmap of Object.values(stills)) bitmap.close();
-        throw err;
-      }
-    }
+    const { files, stills, rasterStills }: RenderSources =
+      resolvedPreset.kind === 'mp4'
+        ? await gatherRenderSources(project, assets, () => {
+            if (canceled) throw new Error(t('errors.export.canceled'));
+          })
+        : { files: {}, stills: {}, rasterStills: [] };
 
     /**
      * Run one render in a fresh worker.
@@ -481,7 +440,8 @@ export function startExport(
           // length of an export the picture is otherwise whatever still the
           // playhead was parked on, which says nothing about what is happening.
           else if (msg.type === 'previewFrame') {
-            if (settled) msg.bitmap.close();
+            // Unattended, the user may be editing meanwhile: the monitor is theirs.
+            if (settled || options?.unattended) msg.bitmap.close();
             else publishRenderFrame(msg.bitmap, msg.timeMs);
           }
           else if (msg.type === 'encoder') lastEncoder = msg;
@@ -580,7 +540,7 @@ export function startExport(
       // Every exit, not only success: the bitmaps are cloned into each worker,
       // never transferred, so these are GPU-backed copies only this thread can
       // free - on a cancel, a crash or a failure that is not retried alike.
-      for (const bitmap of Object.values(stills)) bitmap.close();
+      closeStills({ stills });
     }
     rejectWorkerReply = null;
 
@@ -863,8 +823,11 @@ export async function measureMixLoudness(
 
 /**
  * Render the mix of `project` over a span as a 24-bit WAV, the way the export
- * hears it: same scheduler, same clip and lane gains, same effects, and never
- * the master normalization - a stem is raw material for someone else's mix.
+ * hears it: same scheduler, same clip and lane gains, same effects.
+ *
+ * `normalize` adds the master normalization of `ExportOptions`, for a finished
+ * file whose video is encoded elsewhere. Never for a stem, which is raw material
+ * for someone else's mix.
  *
  * Resolves to null when nothing in the span is audible, so a caller rendering
  * one stem per lane skips the silent ones instead of shipping empty files.
@@ -876,9 +839,14 @@ export async function renderMixWav(
   durationMs: number,
   isCanceled: () => boolean,
   onProgress?: (value: number) => void,
+  normalize = false,
 ): Promise<Blob | null> {
-  const mix = prepareAudioMix(project, assets, startMs, durationMs, false);
+  const mix = prepareAudioMix(project, assets, startMs, durationMs, normalize);
   if (!mix) return null;
+  // The master gain is known only once the whole mix has been heard, so asked
+  // for it the first slice would wait on that pass without a sign of life.
+  const measured = mix.master ? 0.5 : 0;
+  await mix.master?.measure(isCanceled, (v) => onProgress?.(v * measured));
   const wav = new WavWriter(mix.info.sampleRate, mix.info.channelCount);
   let heard = false;
   for (let offset = 0; offset < mix.info.totalFrames; offset += AUDIO_CHUNK_FRAMES) {
@@ -887,7 +855,8 @@ export async function renderMixWav(
     const slice = await mix.render(offset, frames);
     if (!heard && !WavWriter.isSilent(slice)) heard = true;
     wav.push(slice.map((ch) => ch.subarray(0, frames)));
-    onProgress?.(Math.min(1, (offset + frames) / mix.info.totalFrames));
+    const written = Math.min(1, (offset + frames) / mix.info.totalFrames);
+    onProgress?.(measured + written * (1 - measured));
   }
   return heard ? wav.finish() : null;
 }

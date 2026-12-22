@@ -51,6 +51,19 @@ import { cleanName } from './handoff/folder';
 import { reviewProject, type ReviewIssue } from './review';
 import { ExportReview, type ReviewActions } from './ExportReview';
 import { forEachProjectClip } from '../model';
+import { useIsCoarsePointer } from '../lib/device';
+import { ensureCompanion, offeredFormats, useCompanion } from '../companion/store';
+import { CompanionError, companionJson } from '../companion/connection';
+import type { NativeResolution } from '../companion/frameSize';
+import type { NativeFormat, NativeFormatId } from '../companion/protocol';
+import { NativeFormatRows, NativeResolutionPicker } from '../ui/companion/NativeExport';
+import {
+  defaultResolution,
+  formatsBehind,
+  NATIVE_LABELS,
+  nativeSpec,
+} from '../ui/companion/nativeFormats';
+import { openPreferences } from '../ui/preferencesTab';
 import { MASTER_TARGET_LUFS, type MasterNormalization } from '../lib/loudness';
 import {
   estimateRemainingMs,
@@ -67,10 +80,17 @@ type Phase =
    * started over on gentler terms. It is the only thing standing between the
    * user and a progress bar that visibly went backwards for no reason.
    */
-  | { kind: 'rendering'; progress: number; fallback?: ExportFallback }
+  | {
+      kind: 'rendering';
+      progress: number;
+      fallback?: ExportFallback;
+      /** The Companion is being started: nothing is rendering yet. */
+      waking?: boolean;
+    }
   /**
    * `blob` is null when the render went straight to the file the user picked.
    * `stems` is set for an editor's folder: how many audio lanes it carries.
+   * `path` is set when the Companion wrote the file: where it is on the disk.
    */
   | {
       kind: 'done';
@@ -78,6 +98,7 @@ type Phase =
       blob: Blob | null;
       normalization: MasterNormalization | null;
       stems?: number;
+      path?: string;
     }
   | { kind: 'error'; message: string };
 
@@ -157,6 +178,14 @@ export function ExportSheet() {
   const [group, setGroup] = useState<PresetGroup>('social');
   /** A finished file to publish, or material for an editor to re-cut. */
   const [door, setDoor] = useState<ExportDoor>('publish');
+  /**
+   * A format the Local Companion encodes, when one is picked. Beside
+   * `selectedId` rather than a preset among the others: it exists only while a
+   * Companion offers it, and nothing below may depend on that.
+   */
+  const [nativeId, setNativeId] = useState<NativeFormatId | null>(null);
+  /** Null follows the footage. */
+  const [nativeSize, setNativeSize] = useState<NativeResolution | null>(null);
   /** Whether the editor's folder carries the rushes, or only refers to them. */
   const [includeRushes, setIncludeRushes] = useState(true);
   const [regionOnly, setRegionOnly] = useState(true);
@@ -187,22 +216,34 @@ export function ExportSheet() {
    */
   const runRef = useRef(0);
 
+  const coarse = useIsCoarsePointer();
+  const offered = useCompanion(offeredFormats);
+  const companionKnown = useCompanion((s) => s.paired);
+
   // Never empty: the audio presets fit every aspect ratio, and 'social' always
   // has the destination for this one.
   const sections = presetSectionsForAspect(aspectRatio).filter((s) => DOOR_GROUPS[door].includes(s.group));
   const active = sections.find((s) => s.group === group) ?? sections[0]!;
+  // Masters sit behind the editor's door, hardware encodes among the finished
+  // files. With no Companion both lists are empty and the sheet is unchanged.
+  const natives =
+    active.group === 'handoff' || active.group === 'custom' ? formatsBehind(door, offered) : [];
+  const native = natives.find((f) => f.id === nativeId) ?? null;
+  const resolution = nativeSize ?? defaultResolution(assets);
   // The pick is resolved inside the visible category, so switching category
   // falls back to its first preset and the CTA always names a row on screen -
   // while `selectedId` still remembers the choice made in another category.
   // Behind the editor's door the folder is the first row, and the default.
   const folderSelected =
-    door === 'handoff' && !active.presets.some((p) => p.id === selectedId);
+    door === 'handoff' && !native && !active.presets.some((p) => p.id === selectedId);
   const selected = active.presets.find((p) => p.id === selectedId) ?? active.presets[0]!;
   const exportedRegion = region && regionOnly ? region : null;
-  const ext = folderSelected ? 'zip' : selected.kind === 'mp3' ? 'mp3' : 'mp4';
-  const defaultBase = folderSelected
-    ? stampedBaseName('editor')
-    : exportFileName(selected).replace(/\.[^.]+$/, '');
+  const ext = native ? native.ext : folderSelected ? 'zip' : selected.kind === 'mp3' ? 'mp3' : 'mp4';
+  const defaultBase = native
+    ? stampedBaseName(native.id.replaceAll('_', '-'))
+    : folderSelected
+      ? stampedBaseName('editor')
+      : exportFileName(selected).replace(/\.[^.]+$/, '');
   // Material for an editor leaves raw: the master normalization moves the whole
   // mix, and that is the editor's call to make, not the one handing over.
   const effectiveNormalize = door === 'publish' && normalize;
@@ -373,7 +414,70 @@ export function ExportSheet() {
     });
   };
 
+  /**
+   * Render through the Companion. It is optional down to this moment: when it
+   * cannot be started, or goes away half-way, the run ends on a sentence that
+   * says so and the sheet comes back with everything the browser can do.
+   */
+  const runNative = (format: NativeFormat) => {
+    const isCurrent = begin();
+    const spec = nativeSpec(format.id, resolution, project, assets);
+    const start = async () => {
+      if (!useCompanion.getState().connection) {
+        setPhase({ kind: 'rendering', progress: 0, waking: true });
+      }
+      const connection = await ensureCompanion();
+      // Canceled while the app was starting: nothing to stop, nothing to begin.
+      if (!isCurrent()) throw new ExportCanceledError(t('errors.export.canceled'));
+      if (!connection) throw new Error(t('export.native.unavailable'));
+      setPhase({ kind: 'rendering', progress: 0 });
+      const { startNativeExport } = await import('../companion/nativeExport');
+      if (!isCurrent()) throw new ExportCanceledError(t('errors.export.canceled'));
+      const handle = startNativeExport(
+        {
+          connection,
+          project,
+          assets,
+          format: format.id,
+          width: spec.width,
+          height: spec.height,
+          ...(format.hardware ? { videoBitrate: spec.videoBitrate } : {}),
+          region: exportedRegion,
+          normalize: effectiveNormalize,
+          name: cleanBase || defaultBase,
+        },
+        (progress) => {
+          if (isCurrent()) setPhase((p) => (p.kind === 'rendering' ? { ...p, progress } : p));
+        },
+      );
+      handleRef.current = handle;
+      return handle.promise.catch((err: unknown) => {
+        if (!(err instanceof CompanionError)) throw err;
+        // Back to the browser's own formats: the one just picked is gone.
+        if (err.code === 'unreachable') {
+          setNativeId(null);
+          throw new Error(t('export.native.lost'), { cause: err });
+        }
+        throw new Error(t('export.native.failed', { detail: err.message }), { cause: err });
+      });
+    };
+    void settle(start(), isCurrent, ({ name, path }) =>
+      setPhase({ kind: 'done', filename: name, blob: null, normalization: null, path }),
+    );
+  };
+
+  const reveal = (path: string) => {
+    const { connection } = useCompanion.getState();
+    const failed = () => useStore.getState().setError(t('export.native.revealFailed'));
+    if (!connection) return failed();
+    void companionJson(connection, '/v1/reveal', { method: 'POST', json: { path } }).catch(failed);
+  };
+
   const run = (preset: ExportPreset) => {
+    if (native) {
+      runNative(native);
+      return;
+    }
     if (folderSelected) {
       runFolder();
       return;
@@ -502,12 +606,25 @@ export function ExportSheet() {
                   {door === 'handoff' && (
                     <button
                       className={`block w-full rounded-xl border p-3 text-left ${folderSelected ? 'border-brand-600 bg-brand-700/25' : 'border-hair-strong bg-zinc-950 hover:bg-zinc-900 active:bg-zinc-800'}`}
-                      onClick={() => setSelectedId(null)}
+                      onClick={() => {
+                        setSelectedId(null);
+                        setNativeId(null);
+                      }}
                     >
                       <div className="text-sm font-medium text-zinc-100">{t('handoff.folder.label')}</div>
                       <div className="mt-0.5 text-xs text-zinc-400">{t('handoff.folder.description')}</div>
                       <div className="mt-1 text-2xs text-zinc-500">{t('handoff.folder.hint')}</div>
                     </button>
+                  )}
+                  {door === 'handoff' && (
+                    <NativeFormatRows
+                      formats={natives}
+                      selected={native?.id ?? null}
+                      resolution={resolution}
+                      project={project}
+                      assets={assets}
+                      onSelect={setNativeId}
+                    />
                   )}
                   {active.presets.map((preset) => {
                     // Resolved per preset, not once for the sheet: a custom preset
@@ -520,8 +637,11 @@ export function ExportSheet() {
                     return (
                       <button
                         key={preset.id}
-                        className={`block w-full rounded-xl border p-3 text-left ${!folderSelected && selected.id === preset.id ? 'border-brand-600 bg-brand-700/25' : 'border-hair-strong bg-zinc-950 hover:bg-zinc-900 active:bg-zinc-800'}`}
-                        onClick={() => setSelectedId(preset.id)}
+                        className={`block w-full rounded-xl border p-3 text-left ${!native && !folderSelected && selected.id === preset.id ? 'border-brand-600 bg-brand-700/25' : 'border-hair-strong bg-zinc-950 hover:bg-zinc-900 active:bg-zinc-800'}`}
+                        onClick={() => {
+                          setSelectedId(preset.id);
+                          setNativeId(null);
+                        }}
                       >
                         <div className="text-sm font-medium text-zinc-100">
                           {t(preset.labelKey)}{preset.qualityKey && ` · ${t(preset.qualityKey)}`}
@@ -546,7 +666,36 @@ export function ExportSheet() {
                       </button>
                     );
                   })}
+                  {door === 'publish' && (
+                    <NativeFormatRows
+                      formats={natives}
+                      selected={native?.id ?? null}
+                      resolution={resolution}
+                      project={project}
+                      assets={assets}
+                      onSelect={setNativeId}
+                    />
+                  )}
+                  {/* The one mention of the Companion for someone who has none,
+                      and only where its formats would have been the answer. */}
+                  {door === 'handoff' && !companionKnown && !coarse && (
+                    <p className="px-1 py-1 text-2xs text-zinc-400">
+                      {t('export.native.quiet')}{' '}
+                      <button
+                        type="button"
+                        className="rounded text-zinc-300 underline decoration-zinc-600 underline-offset-2 hover:text-zinc-100"
+                        onClick={() => {
+                          close();
+                          openPreferences('companion');
+                        }}
+                      >
+                        {t('export.native.quiet.link')}
+                      </button>
+                    </p>
+                  )}
                 </div>
+
+                {native && <NativeResolutionPicker value={resolution} onChange={setNativeSize} />}
 
                 {/* Only where it changes the outcome: over 120 fps rushes a
                     120 fps preset already encodes at 120, and asking would be a
@@ -566,7 +715,7 @@ export function ExportSheet() {
                   </label>
                 )}
 
-                {!folderSelected && selected.kind === 'mp4' && fpsCapBinds(selected, project, assets) && (
+                {!native && !folderSelected && selected.kind === 'mp4' && fpsCapBinds(selected, project, assets) && (
                   <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-hair-strong bg-zinc-950 p-2.5 text-xs text-zinc-300">
                     <input
                       type="checkbox"
@@ -656,7 +805,9 @@ export function ExportSheet() {
                   {folderSelected
                     ? t(exportedRegion ? 'handoff.cta.region' : 'handoff.cta')
                     : t(exportedRegion ? 'export.cta.region' : 'export.cta', {
-                        preset: `${t(selected.labelKey)}${selected.qualityKey ? ` · ${t(selected.qualityKey)}` : ''}`,
+                        preset: native
+                          ? t(NATIVE_LABELS[native.id])
+                          : `${t(selected.labelKey)}${selected.qualityKey ? ` · ${t(selected.qualityKey)}` : ''}`,
                       })}
                 </button>
                 <p className="text-center text-2xs text-zinc-400">{t('export.privacy')}</p>
@@ -667,7 +818,9 @@ export function ExportSheet() {
               <div className="space-y-3 py-2">
                 <div className="flex items-center gap-2 text-sm text-zinc-300">
                   <UpdateIcon className="h-4 w-4 animate-spin text-blue-400" />
-                  {t('export.rendering', { pct: Math.round(phase.progress * 100) })}
+                  {phase.waking
+                    ? t('export.native.starting')
+                    : t('export.rendering', { pct: Math.round(phase.progress * 100) })}
                 </div>
                 {/* The timings caption the bar, hence the tighter spacing. */}
                 <div className="space-y-1.5">
@@ -724,6 +877,9 @@ export function ExportSheet() {
                     components={{ name: <span className="text-xs" /> }}
                   />
                 </p>
+                {phase.path && (
+                  <p className="select-text break-all text-2xs text-zinc-400">{phase.path}</p>
+                )}
                 {phase.stems !== undefined && (
                   <p className="text-2xs text-zinc-400">{t('handoff.done', { count: phase.stems })}</p>
                 )}
@@ -742,6 +898,14 @@ export function ExportSheet() {
                   </p>
                 )}
                 <div className="flex gap-2">
+                  {phase.path && (
+                    <button
+                      className="flex-1 rounded-xl border border-hair-strong py-2 text-sm text-zinc-300 hover:bg-zinc-800/70 active:bg-zinc-800"
+                      onClick={() => reveal(phase.path!)}
+                    >
+                      {t('export.native.reveal')}
+                    </button>
+                  )}
                   {phase.blob && (
                     <button
                       className="flex-1 rounded-xl border border-hair-strong py-2 text-sm text-zinc-300 hover:bg-zinc-800/70 active:bg-zinc-800"
