@@ -13,7 +13,7 @@ description: Transcrire une voix automatiquement, corriger, mettre en forme, imp
 
 Chaque phrase devient un clip de texte, calé sur la voix.
 
-La transcription tourne sur votre machine. Le modèle se télécharge une fois depuis HuggingFace, puis reste dans le navigateur. Le son n'est envoyé nulle part.
+La transcription tourne sur votre machine. Le modèle se télécharge une fois, puis reste dans le navigateur. Le son n'est envoyé nulle part.
 
 ## Choisir le modèle
 

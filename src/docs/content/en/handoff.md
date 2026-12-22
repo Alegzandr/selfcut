@@ -10,7 +10,7 @@ You rough it out in SelfCut and someone else finishes? Open the export with `key
 
 `ui:handoff.folder.label` produces a ZIP archive that contains:
 
-- **the timeline**, as XML, with the cuts, the tracks, the speeds and the levels,
+- **the timeline**, with the cuts, the tracks, the speeds and the levels,
 - **one WAV file per audio track**, 24-bit and 48 kHz, all lined up from the start,
 - **the footage** the edit uses,
 - **a README file** that sums this up for the person receiving it.
@@ -28,7 +28,7 @@ When the application asks for the media, point it to one file in the footage fol
 
 ## What does not carry over
 
-The XML format has its limits. It leaves out:
+Not everything carries over from one program to another. Left out:
 
 - titles, colours and shapes,
 - clips with a speed ramp.
@@ -46,3 +46,5 @@ For a picture that will be graded or edited again, `ui:export.group.handoff` off
 - `ui:export.preset.ultra4k.label` for archiving and grading,
 - `ui:export.preset.master1080.label` for a 1080p with almost no loss,
 - `ui:export.preset.smooth120.label` to keep a high frame rate and slow it down later.
+
+If your editor asks for ProRes or DNxHR, the optional Companion adds them to this list. See [Native exports](../native-formats/).

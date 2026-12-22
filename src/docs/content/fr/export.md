@@ -26,6 +26,8 @@ Les préréglages suivent le format du projet. Un montage en 9:16 propose donc T
 
 La cadence suit celle de vos rushes, sauf quand le préréglage en impose une. Si votre navigateur ne sait pas encoder en H.265 ou en AV1, le fichier sort en H.264.
 
+Avec le Companion, facultatif, `ui:export.group.custom` peut aussi proposer des formats encodés par votre puce graphique. Voyez [Exports natifs](../native-formats/).
+
 ## Avant de publier
 
 L'encadré `ui:review.title` relit le montage et signale ce qui se remarquerait une fois en ligne :
@@ -41,7 +43,7 @@ Chaque remarque a son bouton, qui corrige ou vous amène au bon endroit.
 
 ## Le volume pour les plateformes
 
-`ui:export.normalize` amène l'ensemble du mixage à -14 LUFS, le niveau auquel la plupart des plateformes diffusent. Votre vidéo ne paraît donc ni plus faible ni plus forte que ses voisines. L'équilibre entre vos pistes ne change pas.
+`ui:export.normalize` amène l'ensemble du mixage au niveau auquel la plupart des plateformes diffusent. Votre vidéo ne paraît donc ni plus faible ni plus forte que ses voisines. L'équilibre entre vos pistes ne change pas.
 
 ## N'exporter qu'un passage
 

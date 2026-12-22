@@ -54,6 +54,45 @@ describe.each(DOC_LANGS)('documentation in %s', (lang) => {
   });
 });
 
+/**
+ * The documentation is for people who edit videos. What they do, see and get
+ * belongs in it. How it works does not: that is for the README and `docs/`.
+ */
+describe('words for people rather than developers', () => {
+  const JARGON: readonly RegExp[] = [
+    /webcodecs|webgl|wasm|webassembly|opfs|indexeddb|hugging ?face/i,
+    /\bcodecs?\b|\bcontainers?\b|\bconteneurs?\b|chromium|\blufs\b/i,
+    // The format. The `.xml` file is something the reader has to pick.
+    /\bXML\b/,
+    /selfcut:\/\/|localhost|loopback|127\.0\.0\.1|\bports?\b/i,
+    /websocket|\bhttps?\b|\bjson\b|\brust\b|github actions|headless/i,
+    /\b(tokens?|jetons?|secrets?|hash(es)?|origins?|signatures?)\b/i,
+    /environment variable|variable d'environnement|command[- ]line|ligne de commande/i,
+    /nvenc|\bqsv\b|\bamf\b|vaapi|videotoolbox|prores_ks/i,
+    // Command options, and the names of agent tools.
+    /(^|\s)--?[a-z]/,
+    /\b[a-z]+_[a-z_]+\b/,
+  ];
+  /** Named only where the reader has to install it. */
+  const FFMPEG_PAGES: readonly string[] = ['native-formats', 'troubleshooting'];
+
+  /** Without the commands to paste, the quoted labels and the link targets. */
+  const prose = (source: string): string =>
+    source
+      .replace(/^```[\s\S]*?^```$/gm, '')
+      .replace(/`(ui|key):[^`]+`/g, '')
+      .replace(/\]\([^)]+\)/g, ']');
+
+  it.each(DOC_LANGS.flatMap((lang) => DOC_PAGES.map((page) => [lang, page] as const)))(
+    '%s/%s',
+    (lang, page) => {
+      const text = prose(read(lang, page));
+      for (const term of JARGON) expect(text).not.toMatch(term);
+      if (!FFMPEG_PAGES.includes(page)) expect(text).not.toMatch(/ffmpeg/i);
+    },
+  );
+});
+
 describe('addresses', () => {
   it('sends each language of the site to pages that exist', () => {
     expect(docPath('fr')).toBe('docs/');
@@ -101,5 +140,7 @@ describe('rendering', () => {
     expect(frenchSpacing('<a title="a : b">Prêt ?</a> 32 Mo')).toBe(
       '<a title="a : b">Prêt\u00a0?</a> 32\u00a0Mo',
     );
+    const command = '<pre><code>a | b ; c ? 3 s</code></pre>';
+    expect(frenchSpacing(command)).toBe(command);
   });
 });

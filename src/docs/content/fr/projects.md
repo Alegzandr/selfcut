@@ -38,7 +38,7 @@ Quand vos médias sont liés plutôt que copiés, le navigateur peut redemander 
 - `ui:preferences.data.mode.copy` : SelfCut garde son propre exemplaire. Vous pouvez déplacer l'original sans conséquence.
 - `ui:preferences.data.location.choose` : les copies vont dans le dossier de votre choix, par exemple sur un disque externe.
 
-Ces options demandent Chrome, Edge ou un autre navigateur basé sur Chromium.
+Ces options demandent Chrome, Edge ou un navigateur de la même famille, comme Brave ou Opera.
 
 ## Libérer de la place
 

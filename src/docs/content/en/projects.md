@@ -38,7 +38,7 @@ When your media is linked rather than copied, the browser may ask for your permi
 - `ui:preferences.data.mode.copy`: SelfCut keeps its own copy. You can move the original freely.
 - `ui:preferences.data.location.choose`: copies go to the folder you pick, on an external drive for example.
 
-These options need Chrome, Edge or another browser based on Chromium.
+These options need Chrome, Edge or a browser of the same family, such as Brave or Opera.
 
 ## Freeing up space
 

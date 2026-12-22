@@ -158,6 +158,22 @@
   border-width: 1.5px 1.5px 0 0;
   rotate: 45deg;
 }
+/* A command to copy. It scrolls rather than wraps: a line break in the middle
+   would be read as part of it. */
+.prose pre {
+  margin-top: 1rem;
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--hair);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.prose td code {
+  overflow-wrap: anywhere;
+}
 .prose .kbd-plus {
   margin-inline: 0.2em;
   color: var(--faint);

@@ -25,7 +25,7 @@ A file that is already in the library is not imported twice.
 
 An image lasts five seconds by default, and stretches as far as you like.
 
-The container is not the whole story: a video whose codec your browser cannot read arrives with its sound only, and a message names the codec.
+Two `.mp4` files are not always alike: if your browser cannot read the picture of a video, only its sound is imported, and a message tells you. If you use the Companion, it [converts the file](../native-formats/) instead.
 
 ## A video and its audio
 
@@ -33,7 +33,7 @@ A video with sound becomes one picture clip and one clip per audio track, linked
 
 ## An audio track to activate
 
-Browsers do not read some codecs, such as AC-3, E-AC-3 or DTS. The track then appears in the `ui:library.tab.media` tab with an `ui:library.audio.activate` button, which converts it on your machine.
+Browsers do not read some sound formats, such as AC-3, E-AC-3 or DTS, common in films. The track then appears in the `ui:library.tab.media` tab with an `ui:library.audio.activate` button, which converts it on your machine.
 
 The first conversion downloads a 32 MB converter, then reads the whole file. On a long recording, expect several minutes. You can keep editing in the meantime.
 

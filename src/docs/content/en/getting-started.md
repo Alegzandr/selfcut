@@ -39,4 +39,4 @@ Press `key:ctrl+E`. Choose the platform and the resolution, leave `ui:export.nor
 
 The render runs on your machine. Keep the tab open until it finishes.
 
-> Your project saves itself in the browser. To keep a copy somewhere else, see [Projects and storage](../projects/).
+> Your project saves itself in the browser. To keep a copy somewhere else, see [Projects and storage](../projects/). If you work with an AI agent, it can [edit with you](../agents/).

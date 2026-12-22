@@ -10,7 +10,7 @@ Vous dégrossissez dans SelfCut et quelqu'un d'autre termine ? Ouvrez l'export a
 
 `ui:handoff.folder.label` produit une archive ZIP qui contient :
 
-- **la timeline**, en XML, avec les coupes, les pistes, les vitesses et les niveaux,
+- **la timeline**, avec les coupes, les pistes, les vitesses et les niveaux,
 - **un fichier WAV par piste audio**, en 24 bits et 48 kHz, tous calés sur le début,
 - **les rushes** utilisés,
 - **un fichier LISEZMOI** qui résume tout cela pour la personne qui le reçoit.
@@ -28,7 +28,7 @@ Quand le logiciel demande les médias, indiquez-lui un fichier dans le dossier d
 
 ## Ce qui ne passe pas
 
-Le format XML a ses limites. N'y figurent pas :
+Tout ne se transmet pas d'un logiciel à l'autre. N'y figurent pas :
 
 - les titres, les couleurs et les formes,
 - les clips qui portent une rampe de vitesse.
@@ -46,3 +46,5 @@ Pour une image à réétalonner ou à remonter, `ui:export.group.handoff` propos
 - `ui:export.preset.ultra4k.label` pour l'archive et l'étalonnage,
 - `ui:export.preset.master1080.label` pour un 1080p presque sans perte,
 - `ui:export.preset.smooth120.label` pour conserver une cadence élevée et ralentir plus tard.
+
+Si votre monteur demande du ProRes ou du DNxHR, le Companion, facultatif, les ajoute à cette liste. Voyez [Exports natifs](../native-formats/).

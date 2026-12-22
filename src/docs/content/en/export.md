@@ -26,6 +26,8 @@ Presets follow the format of the project. A 9:16 edit therefore offers TikTok, R
 
 The frame rate follows your footage, unless the preset sets one. If your browser cannot encode H.265 or AV1, the file comes out in H.264.
 
+With the optional Companion, `ui:export.group.custom` can also list formats encoded by your graphics chip. See [Native exports](../native-formats/).
+
 ## Before you publish
 
 The `ui:review.title` box reads through the edit and points out what people would notice once it is online:
@@ -41,7 +43,7 @@ Each remark has its button, which fixes it or takes you to the right place.
 
 ## Platform loudness
 
-`ui:export.normalize` brings the whole mix to -14 LUFS, the level most platforms play at. Your video sounds neither quieter nor louder than its neighbours. The balance between your tracks does not change.
+`ui:export.normalize` brings the whole mix to the level most platforms play at. Your video sounds neither quieter nor louder than its neighbours. The balance between your tracks does not change.
 
 ## Exporting only a passage
 

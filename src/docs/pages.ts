@@ -17,6 +17,7 @@ export const DOC_GROUPS = [
     pages: ['timeline', 'audio', 'subtitles', 'titles-transitions', 'picture', 'areas-animation'],
   },
   { id: 'deliver', pages: ['export', 'handoff'] },
+  { id: 'companion', pages: ['companion', 'native-formats', 'agents'] },
   { id: 'reference', pages: ['projects', 'shortcuts', 'troubleshooting'] },
 ] as const;
 

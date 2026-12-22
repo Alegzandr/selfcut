@@ -13,7 +13,7 @@ description: Transcribe a voice automatically, correct it, style it, and import 
 
 Each phrase becomes a text clip, timed to the voice.
 
-The transcription runs on your machine. The model is downloaded once from HuggingFace, then stays in the browser. The sound is not sent anywhere.
+The transcription runs on your machine. The model is downloaded once, then stays in the browser. The sound is not sent anywhere.
 
 ## Choosing the model
 

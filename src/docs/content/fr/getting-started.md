@@ -39,4 +39,4 @@ Appuyez sur `key:ctrl+E`. Choisissez la plateforme et la définition, laissez `u
 
 Le rendu se fait sur votre machine. Gardez l'onglet ouvert jusqu'à la fin.
 
-> Votre projet s'enregistre tout seul dans le navigateur. Pour en garder une copie ailleurs, voyez [Projets et stockage](../projects/).
+> Votre projet s'enregistre tout seul dans le navigateur. Pour en garder une copie ailleurs, voyez [Projets et stockage](../projects/). Si vous travaillez avec un agent IA, il peut [monter avec vous](../agents/).

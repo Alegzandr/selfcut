@@ -58,11 +58,12 @@ export function keyCombo(combo: string, app: AppDictionary): string {
 /**
  * French puts a non-breaking space before double punctuation and inside
  * guillemets. The Markdown is written with ordinary ones, which a line break
- * would take advantage of. Text only: tags and attributes are skipped.
+ * would take advantage of. Text only: tags and attributes are skipped, and so
+ * is code, which is there to be copied and pasted.
  */
 export function frenchSpacing(html: string): string {
   return html
-    .split(/(<[^>]+>)/)
+    .split(/(<code[^>]*>[\s\S]*?<\/code>|<[^>]+>)/)
     .map((part) =>
       part.startsWith('<')
         ? part

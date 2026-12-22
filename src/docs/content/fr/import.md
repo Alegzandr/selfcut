@@ -25,7 +25,7 @@ Un fichier déjà présent dans la bibliothèque n'est pas importé deux fois.
 
 Une image dure cinq secondes par défaut et s'étire autant que vous voulez.
 
-Le conteneur ne fait pas tout : une vidéo dont le codec n'est pas lu par votre navigateur arrive avec son seul son, et un message donne le nom du codec en cause.
+Deux fichiers `.mp4` ne se valent pas toujours : si votre navigateur ne sait pas lire l'image d'une vidéo, seul le son est importé, et un message vous prévient. Si vous utilisez le Companion, il [convertit le fichier](../native-formats/) à la place.
 
 ## Une vidéo et son audio
 
@@ -33,7 +33,7 @@ Une vidéo sonore donne un clip image et un clip par piste audio, liés entre eu
 
 ## Une piste audio à activer
 
-Certains codecs, comme l'AC-3, l'E-AC-3 ou le DTS, ne sont pas lus par les navigateurs. La piste apparaît alors dans l'onglet `ui:library.tab.media` avec un bouton `ui:library.audio.activate`, qui la convertit sur votre machine.
+Certains formats de son, comme l'AC-3, l'E-AC-3 ou le DTS, fréquents dans les films, ne sont pas lus par les navigateurs. La piste apparaît alors dans l'onglet `ui:library.tab.media` avec un bouton `ui:library.audio.activate`, qui la convertit sur votre machine.
 
 La première conversion télécharge un convertisseur de 32 Mo, puis lit tout le fichier. Sur un long enregistrement, comptez plusieurs minutes. Vous pouvez continuer à monter pendant ce temps.
 
