@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArchiveIcon, DownloadIcon, FileMinusIcon, HamburgerMenuIcon } from '@radix-ui/react-icons';
+import { ArchiveIcon, DownloadIcon, FileIcon, HamburgerMenuIcon } from '@radix-ui/react-icons';
 import { APP_NAME } from '../app/config';
 // ?url keeps this a plain URL string: Astro otherwise resolves an image
 // import in src/ to an ImageMetadata object, which renders as [object Object].
 import logoUrl from '../assets/logo.png?url';
 import { useStore } from '../store/store';
 import { unbindProjectFile } from '../lib/projectFile';
-import { confirmDiscardProject } from './projectActions';
+import { createNewProject } from './projectLibraryActions';
 import { Tooltip } from './Tooltip';
 import { useIsCoarsePointer } from '../lib/device';
 import { AspectRatio } from '../types';
@@ -148,30 +148,23 @@ function DesktopTools() {
 }
 
 /**
- * "New project" on touch - on desktop the File menu owns it. Both go through
- * the same confirmation dialog, so the two entry points cannot disagree about
- * what discarding a project takes.
+ * "New project" on touch - on desktop the File menu owns it. Both do the same
+ * thing: open a fresh project beside the current one, which stays in the list.
  */
 function NewProjectButton() {
   const { t } = useTranslation();
-  const { resetProject } = useStore.getState();
 
   return (
-    <Tooltip label={t('topbar.newProject.title')}>
+    <Tooltip label={t('menu.file.new')}>
       <button
         className="touch-hit rounded-lg p-2 text-zinc-400 hover:bg-zinc-800/70 active:bg-zinc-800"
         onClick={() => {
-          void confirmDiscardProject().then((ok) => {
-            if (!ok) return;
-            resetProject();
-            // Same contract as File ▸ New: the fresh project is not the file the
-            // old one came from, so a later Ctrl+S must ask where to go rather
-            // than silently overwrite it.
-            unbindProjectFile();
-          });
+          // Not the file the old project came from: a later Ctrl+S must ask
+          // where to go rather than silently overwrite it.
+          void createNewProject().then(() => unbindProjectFile());
         }}
       >
-        <FileMinusIcon className="h-4 w-4" />
+        <FileIcon className="h-4 w-4" />
       </button>
     </Tooltip>
   );
