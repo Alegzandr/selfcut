@@ -71,9 +71,12 @@ pub fn register(home: &Path) -> io::Result<()> {
     std::fs::write(&desktop, entry)?;
     let folder = desktop.parent().expect("has one");
     run_quietly("update-desktop-database", &[folder.as_os_str()]);
+    let config = config_dir(home);
+    // Without the folder, xdg-mime 1.2 writes nothing and reports success.
+    std::fs::create_dir_all(&config)?;
     let args = ["default", DESKTOP, "x-scheme-handler/selfcut"].map(OsStr::new);
     if !run_quietly("xdg-mime", &args) {
-        set_default(&config_dir(home).join("mimeapps.list"))?;
+        set_default(&config.join("mimeapps.list"))?;
     }
     Ok(())
 }
@@ -110,7 +113,6 @@ const DEFAULTS: &str = "[Default Applications]";
 /// What `xdg-mime default` does, on a system without xdg-utils.
 fn set_default(list: &Path) -> io::Result<()> {
     let text = std::fs::read_to_string(list).unwrap_or_default();
-    std::fs::create_dir_all(list.parent().expect("has one"))?;
     std::fs::write(list, with_default(&text))
 }
 
