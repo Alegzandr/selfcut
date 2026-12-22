@@ -71,5 +71,5 @@ export const MENUS: readonly AppMenu[] = [
     titleKey: 'menu.playback',
     items: ['playback.playPause', 'playback.start', '---', 'playback.loop', 'playback.regionIn', 'playback.regionOut', '---', 'playback.nextMarker', 'playback.prevMarker'],
   },
-  { titleKey: 'menu.help', items: ['help.shortcuts', '---', 'help.about'] },
+  { titleKey: 'menu.help', items: ['help.docs', 'help.shortcuts', '---', 'help.about'] },
 ];

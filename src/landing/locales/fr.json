@@ -15,6 +15,7 @@
   "nav.label": "Sections",
   "nav.formats": "Formats",
   "nav.privacy": "Confidentialité",
+  "nav.docs": "Documentation",
 
   "hero.title": "Montée ici.<br /><em>Vue partout.</em>",
   "hero.lead": "Un éditeur vidéo complet qui tourne sur votre ordinateur ou votre téléphone : timeline, sous-titres, étalonnage, masques suivis, export jusqu'en 4K. Vos rushes ne sont jamais envoyés.",
@@ -106,6 +107,7 @@
   "footer.tagline": "SelfCut · Montage vidéo gratuit, direct dans le navigateur",
   "footer.navLabel": "Liens de pied de page",
   "footer.editor": "Éditeur",
+  "footer.docs": "Documentation",
   "footer.features": "Fonctionnalités",
   "footer.faq": "FAQ",
   "footer.langLabel": "Langue",

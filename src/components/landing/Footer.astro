@@ -1,22 +1,40 @@
 ---
-import { LANGS, type LangCode } from '../../landing/langs';
+import { docLangFor, docPath } from '../../docs/langs';
+import { LANGS, langByCode, type LangCode } from '../../landing/langs';
 import type { LandingStrings } from '../../landing/strings';
 
 interface Props {
   strings: LandingStrings;
   current: LangCode;
+  /**
+   * Where the language dialog leads, on a page that does not exist in every
+   * language of the site. Choosing there is choosing what to read, not a
+   * preference: it is not remembered, or an English page read once would turn
+   * a Spanish editor into an English one.
+   */
+  langLinks?: Partial<Record<LangCode, string>>;
 }
 
-const { strings, current } = Astro.props;
-const currentName = LANGS.find((lang) => lang.code === current)?.name;
+const { strings, current, langLinks } = Astro.props;
+const { name: currentName, path } = langByCode(current);
+const base = langLinks ? `/${path}` : '';
+const docLang = docLangFor(current);
+
+const LANG_LINKS = LANGS.flatMap((lang) => {
+  const href = langLinks ? langLinks[lang.code] : `/${lang.path}`;
+  return href === undefined ? [] : [{ ...lang, href }];
+});
 ---
 
 <footer>
   <span>{strings['footer.tagline']}</span>
   <nav aria-label={strings['footer.navLabel']}>
     <a href="/app/">{strings['footer.editor']}</a>
-    <a href="#features">{strings['footer.features']}</a>
-    <a href="#faq">{strings['footer.faq']}</a>
+    <a href={`/${docPath(docLang)}`} hreflang={docLang === current ? undefined : docLang}
+      >{strings['footer.docs']}</a
+    >
+    <a href={`${base}#features`}>{strings['footer.features']}</a>
+    <a href={`${base}#faq`}>{strings['footer.faq']}</a>
     <a href="https://github.com/Alegzandr/selfcut" rel="noopener">GitHub</a>
   </nav>
   <button
@@ -53,12 +71,12 @@ const currentName = LANGS.find((lang) => lang.code === current)?.name;
     </div>
     <nav>
       {
-        LANGS.map((lang) => (
+        LANG_LINKS.map((lang) => (
           <a
-            href={`/${lang.path}`}
+            href={lang.href}
             lang={lang.code}
             hreflang={lang.code}
-            data-lang={lang.code}
+            data-lang={langLinks ? undefined : lang.code}
             aria-current={lang.code === current ? 'page' : undefined}
           >
             {lang.name}

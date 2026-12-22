@@ -80,6 +80,9 @@ export default defineConfig({
       },
     },
   },
+  // The documentation shows no source code, and the highlighter styles its
+  // output inline, which the policy above does not allow.
+  markdown: { syntaxHighlight: false },
   integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap(), offlineCache()],
   vite: {
     plugins: [tailwindcss()],

@@ -39,6 +39,7 @@ import {
   MixerVerticalIcon,
   PinLeftIcon,
   PlayIcon,
+  ReaderIcon,
   ReloadIcon,
   ResetIcon,
   ScissorsIcon,
@@ -79,7 +80,8 @@ import { applyPresetToClips, exportClipPreset, importPreset } from './presetActi
 import { clipDisplayName } from './clipName';
 import { decomposeWithConfirm } from './compActions';
 import { balanceClipVolumes, balanceTargets } from './volumeBalanceActions';
-import { t } from '../i18n';
+import i18n, { t } from '../i18n';
+import { docLangFor, docPath } from '../docs/langs';
 import { zoomAtPlayhead, zoomToFit } from '../timeline/zoom';
 import { PREVIEW_GUIDE_MODES } from '../preview/guides';
 import { isViewReset } from '../preview/view';
@@ -112,6 +114,16 @@ export interface Command {
   /** Toggle state: a checkmark replaces the icon when true. */
   checked?: boolean;
   danger?: boolean;
+}
+
+/**
+ * The documentation, in a tab of its own: reading it must not cost the edit on
+ * screen. It is written in fewer languages than the editor speaks, so the
+ * address follows the interface language only as far as the pages do.
+ */
+function openDocs(): void {
+  const lang = docLangFor(i18n.resolvedLanguage ?? 'en');
+  window.open(`${import.meta.env.BASE_URL}${docPath(lang)}`, '_blank', 'noopener');
 }
 
 /**
@@ -458,6 +470,7 @@ export function useEditorCommands(): Record<string, Command> {
     { id: 'playback.prevMarker', labelKey: 'menu.playback.prevMarker', icon: TrackPreviousIcon, shortcut: 'Ctrl+Shift+M', disabled: !hasMarkers, onClick: () => jumpMarker(-1) },
 
     // ── Help ──────────────────────────────────────────────────────────────
+    { id: 'help.docs', labelKey: 'menu.help.docs', icon: ReaderIcon, onClick: openDocs },
     { id: 'help.shortcuts', labelKey: 'menu.help.shortcuts', icon: KeyboardIcon, shortcut: '?', onClick: () => st().setShortcutsOpen(true) },
     { id: 'help.about', labelKey: 'menu.help.about', icon: InfoCircledIcon, onClick: () => st().setAboutOpen(true) },
   ];

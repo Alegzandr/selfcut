@@ -558,6 +558,7 @@
   "menu.playback.loop": "Loop region",
   "menu.playback.regionIn": "Set region in",
   "menu.playback.regionOut": "Set region out",
+  "menu.help.docs": "Documentation",
   "menu.help.shortcuts": "Keyboard shortcuts",
   "menu.help.about": "About SelfCut",
   "preferences.title": "Preferences",
