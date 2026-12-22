@@ -78,10 +78,38 @@ permission is already granted.
 | `selfcut://launch` | start if needed, nothing else |
 
 Pairing needs no typing. The page generates 32 random bytes, opens the `pair`
-link (the browser asks the user whether to open the Companion), then posts the
-same code to `/v1/pair`. The code travelled through the operating system, and
+link (the browser asks the user whether to open the Companion), then proves to
+`/v1/pair` that it knows the same code. The code travelled through the operating system, and
 the request carries an `Origin` the browser vouches for: together they say which
 page the user meant. The post may come first: it waits up to 20 s for the link.
+
+### Proving who answers
+
+Any program, another user's included, can listen on the three ports first and
+answer `/v1/hello`. So neither side hands over a secret, or anything that opens
+the other side, before the other has proved itself. Everything below is
+HMAC-SHA-256, in unpadded base64url, over lines joined by `\n`:
+
+- `K` = SHA-256 of the shared secret (the pairing code, the page token or the
+  agent secret). It is what the Companion stores for a page token.
+- `id(K)` = SHA-256 of `selfcut-id` followed by the bytes of `K`, in base64url.
+  It says which secret is meant and opens nothing.
+- `nonce` = 32 random bytes in base64url, new for every request.
+- `port` = the port the page connected to, and the one the Companion listens on.
+  It is part of every proof, so an impostor cannot have the real one answer for
+  it.
+
+**Pairing.** The page posts `{id, nonce, proof}` to `/v1/pair` on every port that
+answers `/v1/hello`, with `proof = HMAC(K, "selfcut-pair\nclient\n<port>\n<nonce>")`
+and never the code itself. The answer is `{token, proof}` with
+`proof = HMAC(K, "selfcut-pair\nserver\n<port>\n<nonce>\n<token>")`. The page
+drops an answer whose proof is wrong.
+
+**Afterwards.** Before a page sends its token anywhere, it posts `{id, nonce}` to
+`/v1/prove` and checks `proof = HMAC(K, "selfcut-prove\n<port>\n<nonce>")`. It
+does so once per connection it opens, and again whenever it has lost it. `404
+unknown` means the pairing is not known there. The `mcp` process does the same
+with the agent secret.
 
 ## Security model
 
@@ -109,12 +137,21 @@ against malware already running as the user.
   user's home, minus dot-directories and the OS's own private folders), after
   resolving symlinks. Only media, subtitle, `.cube` and `.selfcut` files are
   read. Writes create new files; replacing one takes `overwrite: true`, and only
-  for the extensions the Companion produces.
+  for the extensions the Companion produces. A file any project uses as a source
+  is never replaced, whatever was passed.
+- `selfcut-companion mcp --root <folder>` confines that agent: its folders travel
+  with each of its calls and replace the default for it, whether or not the tray
+  app was already running.
+- ffmpeg is given files nobody vouches for. It reads real media containers only
+  (`-format_whitelist`), so that a playlist or a manifest dressed as a video
+  cannot make it open something else.
 - The user's tab decides what agents may do with it: `edit`, `view` or `off`.
   Enforced in the page. Every agent edit is one undo step there.
 - Updates come over TLS from the pinned repository's releases, match the
   digest GitHub publishes for the asset, never go down in version, and must
-  carry a valid ed25519 signature whenever the build embeds a public key.
+  carry a valid ed25519 signature whenever the build embeds a public key. The
+  version before is kept until the new one has started and answered, and comes
+  back if it does not.
 
 ## HTTP API
 
@@ -125,7 +162,8 @@ JSON unless said otherwise. Errors: status >= 400 and
 | Route | Auth | |
 | --- | --- | --- |
 | `GET /v1/hello` | origin only | `{app:"selfcut-companion", version, protocol:1}` |
-| `POST /v1/pair` `{code}` | origin only | `{token}` |
+| `POST /v1/pair` `{id, nonce, proof}` | origin only | `{token, proof}` |
+| `POST /v1/prove` `{id, nonce}` | origin, or none for an agent process | `{proof}` |
 | `DELETE /v1/pair` | P | forget this token |
 | `POST /v1/engine` `{ticket}` | own origin | `{token}` |
 | `GET /v1/status` | P or A | `Status`, below |
