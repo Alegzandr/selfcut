@@ -216,9 +216,9 @@ A monochrome zinc world with a single violet voice; the app's blue and emerald a
 
 One centered column (72rem) with a fluid gutter (clamp(1.25rem, 4vw, 3rem)); sections run edge to edge and pad themselves into the column, so a visual can bleed (the timeline strip in the cut section runs the full viewport width). Sections are separated by space alone: clamp(5.5rem, 11vw, 9.5rem) above each, no boxed bands. Copy measure is 62ch for long text, 44 to 52ch for ledes.
 
-Section shapes vary on purpose: centered hero and statements (privacy, closing); heading-then-picture-then-three-points (cut); copy beside demo (captions, 0.9fr/1.1fr); a full-width bench of aspect ratios on a shared baseline (formats); one hairline-cut panel with wide rows and half cells (depth); a spec sheet of term/detail rows (spec, 1fr/2fr); heading left and sticky beside the question list (FAQ, 0.8fr/1.6fr).
+Section shapes vary on purpose: centered hero and statements (privacy, closing); heading-then-picture-then-three-points (cut); copy beside demo (captions, 0.9fr/1.1fr); a full-width bench of aspect ratios on a shared baseline (formats); one hairline-cut panel with wide rows and half cells (depth); a request beside the timeline it produced, on one raised panel, then three points (agents, 0.85fr/1.5fr); a spec sheet of term/detail rows (spec, 1fr/2fr); heading left and sticky beside the question list (FAQ, 0.8fr/1.6fr).
 
-Responsive behavior collapses grids to one column between 32rem and 56rem; the header hides its nav below 52rem; on phones the hero editor keeps its desktop proportions and runs off the right edge instead of shrinking. Primary action stays above the fold at 1440x900 and 390x844. Sticky header offset is 5rem scroll padding.
+Responsive behavior collapses grids to one column between 32rem and 56rem; the header hides its nav below 60rem, where the longest one (Spanish, six links) stops fitting on a line; on phones the hero editor keeps its desktop proportions and runs off the right edge instead of shrinking. Primary action stays above the fold at 1440x900 and 390x844. Sticky header offset is 5rem scroll padding.
 
 ## Elevation & Depth
 
@@ -275,6 +275,8 @@ A fixed-width (64em) replica of the desktop editor built from the app's tokens, 
 
 ### Product fragments
 The export sheet, the Adjust/curves panel, keyframe lanes, mask strip and transition picker are smaller pieces of the app drawn the same way: panel fill, hairline borders, 0.625 to 0.875rem radius, app face at 0.6875 to 0.8125rem, blue for what is picked, uppercase 0.04em-tracked section heads in zinc-400 as the app's inspector does. Captions are burnt into the frame as the app's text clip renders them (white bold Display on a 72% black rounded box), with the cue list beside them on the same clock.
+
+The agents fragment sets a request, in Display at 1.25 to 1.625rem, beside the timeline it leads to. One 14s clock runs both: each clause goes from heading-dim to text as its edit lands (gaps close, a title appears, the waveform gets shorter), the app's own toast offers Undo, and pressing it is what rewinds the loop. It is never dressed as a chat: no bubbles, no avatar, no typing effect, no sparkle. Under reduced motion it is a still of the finished edit.
 
 ## Do's and Don'ts
 

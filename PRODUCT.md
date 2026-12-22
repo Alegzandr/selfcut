@@ -16,11 +16,13 @@ SelfCut n'est ni un clone d'Adobe (la puissance moins chère) ni un clone de Cap
 
 ## Users
 
-Créateurs de contenu court (YouTube, TikTok, Reels) et toute personne qui doit monter sans être monteur. Trois usages :
+Créateurs de contenu court (YouTube, TikTok, Reels) et toute personne qui doit monter sans être monteur. Trois usages de base :
 
 - **Publier soi-même** : importer des rushes, couper, ajuster, exporter en 16:9, 9:16 ou MP3 vers la plateforme. Sessions courtes, montage de forme courte.
 - **Préparer pour un monteur** : dérusher, couper des clips, couper un micro, équilibrer les pistes, puis passer la main à un monteur qui travaille sur Premiere ou DaVinci. C'est un usage à part entière, pas un échec de rétention.
 - **Retoucher vite** : une coupe, un volume, un flou sur un visage, et c'est reparti.
+
+Un quatrième usage s'y ajoute sans remplacer les autres : **déléguer une partie du montage à un agent IA** que l'utilisateur emploie déjà, sur la même timeline et sous ses yeux.
 
 Deux contextes d'utilisation :
 
@@ -32,6 +34,16 @@ Ce qui fait fuir la concurrence, débutants comme monteurs expérimentés, c'est
 ## Product Purpose
 
 SelfCut est un éditeur vidéo 100% client-side : les médias ne quittent jamais l'appareil (WebCodecs + mediabunny). Le succès : quelqu'un qui vient de CapCut, Vegas ou Premiere retrouve ses réflexes immédiatement, ne bute pas sur ce qui le gênait là-bas, et livre une vidéo propre sans avoir eu besoin du savoir d'un monteur.
+
+## Companion local et agents
+
+Le Companion local est une application native facultative, sans fenêtre, pour ordinateur. Il ajoute trois choses : l'accès des agents IA au projet (MCP), les formats que le navigateur n'encode pas (ProRes, DNxHR, encodeur matériel), et la lecture des fichiers que le navigateur ne sait pas ouvrir.
+
+- **Jamais un prérequis** : l'éditeur est complet dans le navigateur. Sans Companion, rien ne manque, rien n'est grisé, et une seule ligne discrète le mentionne là où ses formats seraient la réponse.
+- **Rien avant d'être demandé** : aucune requête vers la machine, aucune demande de permission, tant que l'utilisateur n'a pas choisi de se connecter.
+- **Sa disparition n'est pas un incident** : le montage continue, les exports du navigateur aussi.
+- **Un agent est un monteur invité** : ses gestes sont des éditions ordinaires, visibles et annulables, et l'utilisateur décide s'il peut modifier, regarder, ou rien.
+- **On dit ce qui sort** : les rushes restent sur la machine, mais la structure du projet et les images d'aperçu demandées par un agent partent chez lui. C'est écrit là où l'on donne l'accès, pas seulement dans la documentation.
 
 ## Brand Personality
 

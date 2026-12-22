@@ -7,11 +7,17 @@ import { ffmpegCore } from './integrations/ffmpegCore';
 import { offlineCache } from './integrations/offlineCache';
 import { onnxRuntime } from './integrations/onnxRuntime';
 import { sitemap } from './integrations/sitemap';
+import { COMPANION_PORTS } from './src/companion/protocol';
 import { ORIGIN } from './src/landing/langs';
 
 // The site is served from the root of the custom domain. Set VITE_BASE to
 // build for a subpath instead.
 const BASE_PATH = process.env.VITE_BASE ?? '/';
+
+const COMPANION_SOURCES = COMPANION_PORTS.flatMap((port) => [
+  `http://127.0.0.1:${port}`,
+  `ws://127.0.0.1:${port}`,
+]).join(' ');
 
 export default defineConfig({
   site: ORIGIN,
@@ -53,7 +59,15 @@ export default defineConfig({
         // that actually serves the weights (`us.aws.cdn.hf.co` today), and CSP
         // checks every hop of a redirect. Without it the download fails on the
         // first byte of the first weight file.
-        "connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co",
+        //
+        // The loopback entries are the optional Local Companion: this computer,
+        // on the three ports it may listen on (COMPANION_PORTS) and no other.
+        // Allowed is not contacted: nothing goes there before someone asks to
+        // connect.
+        `connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co ${COMPANION_SOURCES}`,
+        // The Companion is started by a `selfcut://` link opened in a hidden
+        // frame. The scheme never loads a document, and no other frame is used.
+        "frame-src 'self' selfcut:",
         "worker-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'none'",
@@ -80,8 +94,8 @@ export default defineConfig({
       },
     },
   },
-  // The documentation shows no source code, and the highlighter styles its
-  // output inline, which the policy above does not allow.
+  // The documentation shows a few commands and no source code, and the
+  // highlighter styles its output inline, which the policy above does not allow.
   markdown: { syntaxHighlight: false },
   integrations: [react(), ffmpegCore(), onnxRuntime(), crossOriginIsolation(), sitemap(), offlineCache()],
   vite: {

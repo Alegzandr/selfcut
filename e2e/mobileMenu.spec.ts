@@ -53,3 +53,21 @@ test('the menu sheet has nothing to scroll horizontally', async ({ page }) => {
     );
   }
 });
+
+/**
+ * The top bar's "New project" once erased the open project, while File ▸ New
+ * kept it: the same words on the same screen, and one of them lost the work.
+ */
+test('"New project" in the top bar keeps the project that was open', async ({ page }) => {
+  await page.goto('/app/');
+  await page.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(page.locator('[data-clip-id]').first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await expect(page.locator('[data-clip-id]')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Projects…' }).click();
+  await expect(page.getByText('Untitled')).toHaveCount(2);
+});

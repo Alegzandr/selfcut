@@ -1,0 +1,223 @@
+name: Release the Companion
+
+# A new version in companion/Cargo.toml is a release: merged to main, it is
+# built, published as `companion-v<version>`, and every installed Companion
+# picks it up by itself within a day. Any other change to it waits for the next
+# version. Run by hand, it does the same, for a release that failed halfway.
+on:
+  push:
+    branches: [main]
+    paths: ['companion/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two at once, and never one stopped in the middle of publishing.
+concurrency:
+  group: companion-release
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: 1.97.0
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      public-key: ${{ steps.key.outputs.public }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' companion/Cargo.toml | head -n 1)
+          # The only form the installed ones understand.
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error file=companion/Cargo.toml::'$version' is not a plain x.y.z version"
+            exit 1
+          fi
+          # A draft does not count: it is what a failed run leaves behind.
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name')
+          release=false
+          if [ "$MAIN" = true ] && ! grep -qxF "companion-v$version" <<<"$published"; then
+            release=true
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+          echo "Version $version, to be released: $release" >>"$GITHUB_STEP_SUMMARY"
+      # Optional. COMPANION_SIGNING_KEY is an Ed25519 private key in PEM, as made
+      # by `openssl genpkey -algorithm ed25519`. Builds made with it refuse any
+      # update it did not sign, so once it was used it has to be kept: without
+      # it, those can only be updated by installing again.
+      - id: key
+        if: steps.plan.outputs.release == 'true'
+        env:
+          SIGNING_KEY: ${{ secrets.COMPANION_SIGNING_KEY }}
+        run: |
+          set -o pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning title=Unsigned release::COMPANION_SIGNING_KEY is not set. Installed Companions will trust any release published in this repository."
+            {
+              echo "> [!WARNING]"
+              echo "> **This release is not signed.** The secret \`COMPANION_SIGNING_KEY\` is not set, so"
+              echo "> installed Companions rely on the checksums GitHub publishes alone: whoever can"
+              echo "> publish a release here can update them. \`.github/workflows/companion.yml\` says how to"
+              echo "> make a key."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The last 32 bytes of the encoded public key are the key itself.
+          public=$(openssl pkey -in <(printf '%s\n' "$SIGNING_KEY") -pubout -outform DER | tail -c 32 | base64 -w 0)
+          echo "public=$public" >>"$GITHUB_OUTPUT"
+
+  # The editor goes out inside the binary, so what gates the site gates this too.
+  check:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/check.yml
+
+  check-companion:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/companion-check.yml
+
+  # The editor for the headless engine, once and the same for every binary.
+  web:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - uses: ./.github/actions/install
+      - run: npm run companion:web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: companion-web
+          path: companion/web
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [plan, web]
+    name: build (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: selfcut-companion-windows-x64.exe }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: selfcut-companion-macos-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: selfcut-companion-macos-x64 }
+          # Static, so that one file runs on every distribution.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: selfcut-companion-linux-x64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: selfcut-companion-linux-arm64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SELFCUT_UPDATE_PUBKEY: ${{ needs.plan.outputs.public-key }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      # No runtime library to install first.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: companion-web
+          path: companion/web
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends musl-tools
+      - run: cargo build --release --locked --manifest-path companion/Cargo.toml --target "$TARGET"
+      - name: Try it out and name it
+        run: |
+          mkdir out
+          extension=""
+          if [ "$RUNNER_OS" = Windows ]; then extension=.exe; fi
+          cp "companion/target/$TARGET/release/selfcut-companion$extension" "out/$ASSET"
+          # On Apple silicon the Intel build runs where Rosetta is, or not at all.
+          if [ "$TARGET" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true; then exit 0; fi
+          found=$("out/$ASSET" version | tr -d '\r')
+          if [ "$found" != "$VERSION" ]; then
+            echo "::error::$ASSET says it is '$found', not '$VERSION'"
+            exit 1
+          fi
+          "out/$ASSET" --no-tray doctor | tee doctor.txt
+          # The engine is what makes agents work with no tab open.
+          grep -q 'editor *embedded' doctor.txt
+          # What an installed one asks of it before it updates.
+          "out/$ASSET" self-test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.asset }}
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [plan, check, check-companion, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: companion-v${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: selfcut-companion-*
+          path: assets
+          merge-multiple: true
+      - name: Checksums and signatures
+        working-directory: assets
+        env:
+          SIGNING_KEY: ${{ secrets.COMPANION_SIGNING_KEY }}
+        run: |
+          set -o pipefail
+          names=(selfcut-companion-*)
+          if [ "${#names[@]}" -ne 5 ]; then
+            echo "::error::expected 5 binaries, found ${#names[@]}"
+            exit 1
+          fi
+          sha256sum "${names[@]}" | tee SHA256SUMS
+          if [ -z "$SIGNING_KEY" ]; then exit 0; fi
+          umask 077
+          key=$(mktemp)
+          statement=$(mktemp)
+          trap 'rm -f "$key" "$statement"' EXIT
+          printf '%s\n' "$SIGNING_KEY" >"$key"
+          # companion/src/update.rs checks exactly this text.
+          while read -r digest name; do
+            printf '%s\n%s\n%s\n' "$name" "$VERSION" "$digest" >"$statement"
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$statement" | base64 -w 0 >"$name.sig"
+          done <SHA256SUMS
+      # A draft until everything is there: installed Companions look for updates
+      # at any moment, and only see what is published.
+      - name: Publish
+        run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --yes
+          fi
+          cat >notes.md <<EOF
+          The optional native companion of [SelfCut](https://selfcut.alegzandr.com). Installed ones update by themselves.
+
+          macOS and Linux:
+
+              curl -fsSL https://selfcut.alegzandr.com/install.sh | sh
+
+          Windows, in PowerShell:
+
+              irm https://selfcut.alegzandr.com/install.ps1 | iex
+          EOF
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "SelfCut Companion $VERSION" --notes-file notes.md assets/*
+          gh release edit "$TAG" --draft=false

@@ -25,7 +25,7 @@ export const DOC_STRINGS: Record<DocLang, DocStrings> = {
     title: 'Documentation',
     metaTitle: 'Documentation · SelfCut',
     description:
-      'How to edit a video with SelfCut, from the first import to the finished file: timeline, sound, subtitles, colour and export.',
+      'How to edit a video with SelfCut, from the first import to the finished file: step by step tutorials, timeline, sound, subtitles, colour and export.',
     navLabel: 'Documentation pages',
     tocLabel: 'On this page',
     breadcrumbLabel: 'You are here',
@@ -34,8 +34,11 @@ export const DOC_STRINGS: Record<DocLang, DocStrings> = {
     next: 'Next',
     groups: {
       start: 'Getting started',
+      learn: 'Learn step by step',
       edit: 'Editing',
+      picture: 'Picture',
       deliver: 'Delivering',
+      companion: 'Companion and agents',
       reference: 'Reference',
     },
   },
@@ -43,7 +46,7 @@ export const DOC_STRINGS: Record<DocLang, DocStrings> = {
     title: 'Documentation',
     metaTitle: 'Documentation · SelfCut',
     description:
-      'Monter une vidéo avec SelfCut, du premier import au fichier fini : timeline, son, sous-titres, couleur et export.',
+      'Monter une vidéo avec SelfCut, du premier import au fichier fini : tutoriels pas à pas, timeline, son, sous-titres, couleur et export.',
     navLabel: 'Pages de la documentation',
     tocLabel: 'Sur cette page',
     breadcrumbLabel: 'Vous êtes ici',
@@ -52,8 +55,11 @@ export const DOC_STRINGS: Record<DocLang, DocStrings> = {
     next: 'Suivant',
     groups: {
       start: 'Prise en main',
+      learn: 'Apprendre pas à pas',
       edit: 'Monter',
+      picture: 'Image',
       deliver: 'Livrer',
+      companion: 'Companion et agents',
       reference: 'Référence',
     },
   },

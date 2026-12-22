@@ -1,11 +1,15 @@
 ---
+import { docLangFor, docPath } from '../../docs/langs';
+import type { LangCode } from '../../landing/langs';
 import { faqEntries, type LandingStrings } from '../../landing/strings';
 
 interface Props {
   strings: LandingStrings;
+  code: LangCode;
 }
 
-const { strings } = Astro.props;
+const { strings, code } = Astro.props;
+const docLang = docLangFor(code);
 const entries = faqEntries(strings);
 ---
 
@@ -20,7 +24,17 @@ const entries = faqEntries(strings);
               {entry.question}
               <svg viewBox="0 0 15 15" aria-hidden="true"><use href="#i-Plus" /></svg>
             </summary>
-            <p>{entry.answer}</p>
+            <p>
+              {entry.answer}
+              {entry.more && (
+                <a
+                  href={`/${docPath(docLang, entry.more.page)}`}
+                  hreflang={docLang === code ? undefined : docLang}
+                >
+                  {entry.more.label}
+                </a>
+              )}
+            </p>
           </details>
         ))
       }
@@ -87,6 +101,16 @@ const entries = faqEntries(strings);
     color: var(--muted);
     font-size: 0.9875rem;
     line-height: 1.65;
+  }
+  .faq-list details p a {
+    display: block;
+    width: fit-content;
+    margin-top: 0.6rem;
+    color: var(--accent-text);
+    text-decoration-color: color-mix(in oklab, var(--accent-text) 45%, transparent);
+  }
+  .faq-list details p a:hover {
+    text-decoration-color: currentColor;
   }
   @media (prefers-reduced-motion: no-preference) {
     .faq-list details[open] p {

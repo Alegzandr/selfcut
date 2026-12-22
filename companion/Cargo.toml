@@ -1,0 +1,92 @@
+[package]
+name = "selfcut-companion"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Optional native companion of the SelfCut video editor"
+repository = "https://github.com/Alegzandr/selfcut"
+publish = false
+
+[lib]
+name = "selfcut_companion"
+
+[[bin]]
+name = "selfcut-companion"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+base64 = "0.22"
+bytes = "1"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.3"
+http-body-util = "0.1"
+hmac = "0.12"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+# TLS is the system's where the system has one: nothing to ship, and it knows
+# the certificates the machine's owner added.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = { version = "0.26", default-features = false }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tao = { version = "0.37", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+png = "0.18"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+tokio-tungstenite = "0.29"
+
+[profile.dev]
+# Nobody steps through the dependencies, and their debug info is most of target/.
+debug = "line-tables-only"
+
+# The tests hash whole executables, which takes seconds without this.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

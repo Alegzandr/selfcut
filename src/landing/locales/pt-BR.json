@@ -6,7 +6,7 @@
   "og.imageAlt": "A interface do SelfCut: prévia do vídeo, barra de ferramentas de edição e linha do tempo com um clipe de vídeo e sua faixa de áudio.",
   "twitter.description": "Edição de vídeo no navegador: nada é enviado, legendas transcritas na sua própria máquina, exportação até 4K.",
   "schema.browserReq": "Navegador com WebCodecs (Chrome ou Edge recentes, Safari 16.4+)",
-  "schema.description": "Editor de vídeo que roda inteiramente no navegador: montagem em linha do tempo, correção de cor com curvas e LUTs .cube, chroma key para fundo verde, keyframes e máscaras acompanhadas por rastreador, legendas transcritas localmente. Exporta MP4 em 16:9, 9:16, 1:1 e 4:5 até 4K, em H.264, HEVC ou AV1, ou MP3. Grátis, sem marca d'água, nenhum arquivo é enviado.",
+  "schema.description": "Editor de vídeo que roda inteiramente no navegador: montagem em linha do tempo, correção de cor com curvas e LUTs .cube, chroma key para fundo verde, keyframes e máscaras acompanhadas por rastreador, legendas transcritas localmente. Exporta MP4 em 16:9, 9:16, 1:1 e 4:5 até 4K, em H.264, HEVC ou AV1, ou MP3. Grátis, sem marca d'água, nenhum arquivo é enviado. Um aplicativo complementar opcional para Windows, macOS e Linux acrescenta exportação em ProRes e DNxHR e permite que agentes de IA editem via MCP.",
 
   "skip": "Ir para o conteúdo",
 
@@ -14,11 +14,12 @@
 
   "nav.label": "Seções",
   "nav.formats": "Formatos",
+  "nav.agents": "Agentes",
   "nav.privacy": "Privacidade",
   "nav.docs": "Documentação",
 
   "hero.title": "Editado aqui.<br /><em>Visto em todo lugar.</em>",
-  "hero.lead": "Um editor de vídeo completo que roda no seu computador ou celular: linha do tempo, legendas, correção de cor, máscaras com rastreamento, exportação até 4K. Seu material nunca é enviado.",
+  "hero.lead": "Um editor de vídeo completo que roda no seu computador ou celular: linha do tempo, legendas, correção de cor, máscaras com rastreamento, exportação até 4K. Seu material nunca é enviado. No computador, o agente de IA que você já usa pode editar ao seu lado.",
   "hero.cta": "Começar a editar",
   "hero.note": "Grátis · Sem conta · Sem instalar nada",
   "hero.more": "Veja o que ele faz",
@@ -67,6 +68,18 @@
   "depth.text.dt": "Textos e transições",
   "depth.text.dd": "Títulos com seis fontes, contorno e pílula de legenda, cores chapadas, gradientes e formas desenhadas. Nove transições renderizadas a partir da sobreposição de dois clipes.",
 
+  "agents.title": "Peça o corte. <em>Fique com a palavra final.</em>",
+  "agents.lead": "O agente de IA que você já usa pode trabalhar com você no SelfCut: na mesma linha do tempo, com as mesmas ferramentas, enquanto você assiste. Ele passa pelo Companion local, um aplicativo opcional para o seu computador.",
+  "agents.ask": "<b>Feche os espaços entre os meus clipes,</b> <b>abra com o título Highlights #12</b> <b>e abaixe um pouco a música.</b>",
+  "agents.p1.title": "Você continua no comando",
+  "agents.p1.body": "Cada mudança feita por um agente é uma edição comum, com Desfazer. Você escolhe se os agentes podem editar, só olhar ou ficar de fora.",
+  "agents.p2.title": "Você sabe o que ele vê",
+  "agents.p2.body": "Seus arquivos de vídeo ficam na sua máquina. Já a estrutura do projeto e as imagens de prévia que um agente pede vão para esse agente, segundo os termos dele.",
+  "agents.p3.title": "Mais do seu próprio computador",
+  "agents.p3.body": "Com o ffmpeg, uma ferramenta gratuita que você adiciona, o mesmo aplicativo grava ProRes e DNxHR, usa o seu chip gráfico e abre arquivos que o navegador não consegue ler.",
+  "agents.cta": "Configurar no editor",
+  "agents.note": "Opcional · Grátis · Windows, macOS, Linux",
+
   "proof.title": "Seu material <em>fica na sua máquina.</em>",
   "proof.1.title": "Material que não pode sair daqui",
   "proof.1.body": "Gravações sob acordo de confidencialidade, rostos de menores, um prontuário médico ou processo judicial, a fonte de um jornalista. Tudo acontece na sua máquina: não existe servidor para onde enviar o que quer que seja.",
@@ -90,17 +103,23 @@
 
   "faq.title": "Perguntas frequentes",
   "faq.q1": "Meus vídeos são enviados para um servidor?",
-  "faq.a1": "Não. A edição acontece no seu navegador, no seu aparelho. Seus vídeos não vão a lugar nenhum: mais ninguém consegue vê-los, nem nós.",
+  "faq.a1": "Não. A edição acontece no seu navegador, no seu aparelho. Seus vídeos não vão a lugar nenhum: mais ninguém consegue vê-los, nem nós. Uma única exceção, e só se você configurar: um agente de IA que você conectar recebe os dados do projeto e as imagens de prévia que pedir.",
   "faq.q2": "O SelfCut é realmente grátis?",
   "faq.a2": "Sim, inteiramente. A edição roda no seu aparelho, então não há servidores a pagar nem nada a cobrar de você.",
   "faq.q3": "Quais formatos de exportação existem?",
-  "faq.a3": "MP4 em 16:9 para o YouTube, MP4 em 9:16 para TikTok, Reels e Shorts, e MP3 se você só quiser o som.",
+  "faq.a3": "MP4 em 16:9 para o YouTube, MP4 em 9:16 para TikTok, Reels e Shorts, e MP3 se você só quiser o som. Com o Companion opcional e o ffmpeg, também ProRes e DNxHR.",
   "faq.q4": "O SelfCut funciona no celular?",
   "faq.a4": "Sim. No celular você edita com gestos de toque, como no CapCut. No computador você tem uma linha do tempo precisa e os atalhos de teclado do Premiere ou do Vegas.",
   "faq.q5": "Em quais navegadores o SelfCut funciona?",
   "faq.a5": "Chrome, Edge ou Safari 16.4+ atualizados. O SelfCut decodifica e codifica o vídeo no seu próprio aparelho pela API WebCodecs; um navegador que não a expõe recebe uma tela de explicação em vez de um editor quebrado.",
   "faq.q6": "Meus projetos ficam salvos, e posso levar um para outro computador?",
   "faq.a6": "Sim, automaticamente, no navegador do seu aparelho: reabra o SelfCut e sua edição está onde você parou. Uma ressalva: limpar os dados do site apaga o projeto junto. Para deixar uma edição a salvo, ou levá-la para outra máquina, salve um arquivo .selfcut. Ele guarda a linha do tempo e os dados das mídias, não os vídeos, o que o mantém leve; o SelfCut pede para você reconectar os arquivos de origem ao reabrir e os reencontra pelo nome, então basta apontar a pasta.",
+  "faq.q7": "Um agente de IA pode editar meu vídeo no SelfCut?",
+  "faq.a7": "Sim, no computador. Instale o Companion local, que é opcional, conecte-o nas preferências do editor e adicione-o a um agente compatível com MCP, como o Claude Code. O agente pode cortar, colocar títulos, ajustar som e cor, pedir imagens de prévia e exportar. As edições dele aparecem na sua linha do tempo, e você pode desfazer cada uma.",
+  "faq.a7.link": "Trabalhar com um agente de IA",
+  "faq.q8": "Preciso do Companion local?",
+  "faq.a8": "Não. O editor é completo no navegador: linha do tempo, legendas, correção de cor e exportação não exigem instalar nada. O Companion serve para trabalhar com um agente de IA, para ProRes e DNxHR, e para arquivos que o navegador não consegue ler. Se ele parar, sua edição continua.",
+  "faq.a8.link": "Sobre o Companion local",
 
   "closing.title": "Seu próximo vídeo começa aqui",
 

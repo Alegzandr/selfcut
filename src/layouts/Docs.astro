@@ -1,11 +1,9 @@
 ---
 import DocsNav from '../components/docs/DocsNav.astro';
 import Shortcuts from '../components/docs/Shortcuts.astro';
-import Editor from '../components/landing/Editor.astro';
 import Footer from '../components/landing/Footer.astro';
 import HeadAssets from '../components/landing/HeadAssets.astro';
 import Header from '../components/landing/Header.astro';
-import Icons from '../components/landing/Icons.astro';
 import { docSummary, loadDoc } from '../docs/content';
 import { DOC_LANGS, docAlternates, docPath, docUrl, type DocLang } from '../docs/langs';
 import { DOC_GROUPS, DOC_PAGES, type DocPageId } from '../docs/pages';
@@ -81,14 +79,19 @@ const breadcrumb = {
 
     <script>
       import '../landing/lang';
+
+      // The list of pages scrolls on its own: open it on the current one.
+      const side = document.querySelector<HTMLElement>('.docs-side');
+      const current = side?.querySelector<HTMLElement>('[aria-current]');
+      if (side && current) {
+        const below = current.getBoundingClientRect().bottom - side.getBoundingClientRect().bottom;
+        if (below > 0) side.scrollTop = below + side.clientHeight / 2;
+      }
     </script>
   </head>
 
   <body>
     <a class="skip-link" href="#main">{landing['skip']}</a>
-
-    {/* Only the interface page draws the editor, so only it needs the sprite. */}
-    {id === 'interface' && <Icons />}
 
     <Header strings={landing} code={code} docs />
 
@@ -117,11 +120,6 @@ const breadcrumb = {
               </nav>
               <h1>{doc.title}</h1>
               <p class="lede">{doc.description}</p>
-              {id === 'interface' && (
-                <div class="docs-stage">
-                  <Editor code={code} eager />
-                </div>
-              )}
               <article class="prose">
                 <Fragment set:html={doc.html} />
                 {id === 'shortcuts' && <Shortcuts lang={code} />}

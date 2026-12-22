@@ -9,19 +9,6 @@ import { ErrorBoundary } from './ui/ErrorBoundary';
 import { loadInitialLocale } from './i18n';
 import './index.css';
 
-// Before anything else mounts: a throw during boot is exactly the kind of
-// failure that used to end at a blank page and a console nobody reads.
-installGlobalErrorHandlers();
-
-// Fire-and-forget: buys the multi-threaded ffmpeg core from the next visit on,
-// and costs nothing when it fails.
-registerCoopWorker();
-
-// The media stack is not on the path to the first frame of UI, so it is not in
-// the initial chunk. Warming it here means it is nonetheless already resident
-// by the time anyone drags a file in.
-warmMediabunny();
-
 /** The DOM animation feature set: animations, variants and AnimatePresence exits. */
 const loadMotionFeatures = () => import('framer-motion').then((mod) => mod.domAnimation);
 
@@ -53,17 +40,44 @@ function mount(): void {
   );
 }
 
-// Only English is bundled; the visitor's own dictionary is a separate chunk.
-// Awaited before the first render so the editor never paints in the wrong
-// language, and never blocking for long: it is a few kilobytes fetched in
-// parallel with everything else the page is already loading.
-//
-// Bounded, because a chunk request that stalls (rather than fails) would
-// otherwise hold a fully loaded editor behind a blank page for good. Past the
-// deadline the editor mounts in English and re-renders when the dictionary
-// lands - the same path a language change in Preferences takes.
-const LOCALE_DEADLINE_MS = 2000;
-void Promise.race([
-  loadInitialLocale(),
-  new Promise((resolve) => setTimeout(resolve, LOCALE_DEADLINE_MS)),
-]).finally(mount);
+/**
+ * Whether the Local Companion opened this page, to run the editor's engine in a
+ * browser without a window. There is then nobody to mount an interface for, and
+ * no session of theirs to restore or overwrite.
+ */
+const isEngine =
+  location.hash.startsWith('#engine=') &&
+  (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+
+if (isEngine) void import('./companion/engineHost').then((mod) => mod.startEngine());
+else boot();
+
+function boot(): void {
+  // Before anything else mounts: a throw during boot is exactly the kind of
+  // failure that used to end at a blank page and a console nobody reads.
+  installGlobalErrorHandlers();
+
+  // Fire-and-forget: buys the multi-threaded ffmpeg core from the next visit on,
+  // and costs nothing when it fails.
+  registerCoopWorker();
+
+  // The media stack is not on the path to the first frame of UI, so it is not in
+  // the initial chunk. Warming it here means it is nonetheless already resident
+  // by the time anyone drags a file in.
+  warmMediabunny();
+
+  // Only English is bundled; the visitor's own dictionary is a separate chunk.
+  // Awaited before the first render so the editor never paints in the wrong
+  // language, and never blocking for long: it is a few kilobytes fetched in
+  // parallel with everything else the page is already loading.
+  //
+  // Bounded, because a chunk request that stalls (rather than fails) would
+  // otherwise hold a fully loaded editor behind a blank page for good. Past the
+  // deadline the editor mounts in English and re-renders when the dictionary
+  // lands - the same path a language change in Preferences takes.
+  const LOCALE_DEADLINE_MS = 2000;
+  void Promise.race([
+    loadInitialLocale(),
+    new Promise((resolve) => setTimeout(resolve, LOCALE_DEADLINE_MS)),
+  ]).finally(mount);
+}

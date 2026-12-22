@@ -155,6 +155,24 @@ export interface DropPreview {
   label: string;
 }
 
+/**
+ * What of an asset a placement lays down, for a caller that already knows. A
+ * drag has the whole file and trims it afterwards, but placing it whole first
+ * would push the clips around it out of the way of footage nobody asked for.
+ */
+export interface MediaPlacement {
+  sourceInMs?: number;
+  sourceOutMs?: number;
+  /** False leaves the sound of a video out: no audio lane, picture clip silent. */
+  withAudio?: boolean;
+}
+
+/** Where a generated clip goes, when not on the first free lane for 3 s. */
+export interface OverlayPlacement {
+  durationMs?: number;
+  trackId?: string;
+}
+
 export interface EditorState {
   project: Project;
   assets: Record<string, MediaAsset>;
@@ -403,13 +421,25 @@ export interface EditorState {
    * (see `MediaAsset.disconnected`), keeping the asset id so its clips reconnect.
    */
   reconnectAsset: (assetId: string, file: File) => Promise<void>;
-  addClipFromAsset: (assetId: string) => void;
+  /**
+   * The step `reconnectAsset` ends on, for a caller that already probed the file
+   * and settled whether it fits: swap the source of an asset, clips kept. Clips
+   * that reach past the end of the new one are cut short, as one undo step.
+   * Returns how many were.
+   */
+  replaceAssetSource: (assetId: string, replacement: MediaAsset) => number;
+  addClipFromAsset: (assetId: string, options?: MediaPlacement) => void;
   /** Drop an asset at a specific timeline position (drag from the media library). */
-  addClipFromAssetAt: (assetId: string, timelineMs: number, targetTrackId?: string) => void;
+  addClipFromAssetAt: (
+    assetId: string,
+    timelineMs: number,
+    targetTrackId?: string,
+    options?: MediaPlacement,
+  ) => void;
   /** Insert a generated text clip at the playhead, on a free topmost video track. */
-  addTextClip: () => void;
+  addTextClip: (options?: OverlayPlacement) => void;
   /** Insert a generated full-frame colour or gradient clip at the playhead. */
-  addSolidClip: (kind: 'color' | 'gradient') => void;
+  addSolidClip: (kind: 'color' | 'gradient', options?: OverlayPlacement) => void;
   addTrack: (kind: Track['kind']) => void;
   /** Live track edit (volume/opacity slider drags) - wrap with begin/endGesture. */
   updateTrack: (trackId: string, patch: Partial<Track>) => void;
@@ -637,7 +667,8 @@ export interface EditorState {
   /** Delete a clip and close the gap: later clips on the same track shift left. */
   /** Delete several clips as one undo step; ripple closes the gaps. */
   deleteClips: (clipIds: string[], ripple: boolean) => void;
-  duplicateClips: (clipIds: string[]) => void;
+  /** Copy clips and their linked partners, right after the block or starting at `atMs`. */
+  duplicateClips: (clipIds: string[], atMs?: number) => void;
   /**
    * Break an A/V link: the video and audio clips become independent (they no
    * longer move/trim/split/delete together). The audio keeps playing from the
@@ -697,9 +728,10 @@ export interface EditorState {
    * Set a clip's incoming transition, creating the overlap it renders over when
    * the clip currently butts against its predecessor. Returns false when there
    * is nothing to transition from (no previous clip on the track), so the caller
-   * can explain the no-op instead of silently doing nothing.
+   * can explain the no-op instead of silently doing nothing. `durationMs` is how
+   * long an overlap to open, and clips that already overlap keep theirs.
    */
-  applyTransition: (clipId: string, type: TransitionType) => boolean;
+  applyTransition: (clipId: string, type: TransitionType, durationMs?: number) => boolean;
   /**
    * Live (uncommitted) edit of one colour parameter, the counterpart of
    * `updateClipTransformLive`: it writes the keyframe under the playhead once
@@ -872,7 +904,11 @@ export interface EditorState {
    * Drop a drawn shape at the playhead. `center` is the shape's centre in
    * output-normalized coordinates; the size lives in `shape.w/h`.
    */
-  addShapeClip: (shape: ClipShape, center: { x: number; y: number }) => void;
+  addShapeClip: (
+    shape: ClipShape,
+    center: { x: number; y: number },
+    options?: OverlayPlacement,
+  ) => void;
 
   /** Which gesture the preview stage answers to: select clips, pan, zoom or draw. */
   previewTool: PreviewTool;

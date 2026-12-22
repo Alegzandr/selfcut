@@ -6,7 +6,7 @@
   "og.imageAlt": "The SelfCut interface: video preview, editing toolbar and timeline with a video clip and its audio track.",
   "twitter.description": "Video editing in the browser: nothing uploaded, captions transcribed on your own machine, export up to 4K.",
   "schema.browserReq": "A browser with WebCodecs (recent Chrome or Edge, Safari 16.4+)",
-  "schema.description": "A video editor that runs entirely in the browser: cut on a timeline, grade with curves and .cube LUTs, key a green screen, keyframe and track masks, and transcribe captions locally. Exports MP4 in 16:9, 9:16, 1:1 and 4:5 up to 4K in H.264, HEVC or AV1, or MP3. Free, no watermark, nothing is ever uploaded.",
+  "schema.description": "A video editor that runs entirely in the browser: cut on a timeline, grade with curves and .cube LUTs, key a green screen, keyframe and track masks, and transcribe captions locally. Exports MP4 in 16:9, 9:16, 1:1 and 4:5 up to 4K in H.264, HEVC or AV1, or MP3. Free, no watermark, nothing is ever uploaded. An optional companion app for Windows, macOS and Linux adds ProRes and DNxHR export and lets AI agents edit through MCP.",
 
   "skip": "Skip to content",
 
@@ -14,11 +14,12 @@
 
   "nav.label": "Sections",
   "nav.formats": "Formats",
+  "nav.agents": "Agents",
   "nav.privacy": "Privacy",
   "nav.docs": "Docs",
 
   "hero.title": "Edited here.<br /><em>Seen everywhere.</em>",
-  "hero.lead": "A complete video editor that runs on your own computer or phone: timeline, captions, grading, tracked masks, export up to 4K. Your footage is never uploaded.",
+  "hero.lead": "A complete video editor that runs on your own computer or phone: timeline, captions, grading, tracked masks, export up to 4K. Your footage is never uploaded. On a computer, the AI agent you already use can edit alongside you.",
   "hero.cta": "Start editing",
   "hero.note": "Free · No account · Nothing to install",
   "hero.more": "See what it does",
@@ -67,6 +68,18 @@
   "depth.text.dt": "Text and transitions",
   "depth.text.dd": "Titles with six faces, an outline and a caption pill, solid colours, gradients and drawn shapes. Nine transitions rendered from the overlap between two clips.",
 
+  "agents.title": "Ask for the cut. <em>Keep the last word.</em>",
+  "agents.lead": "The AI agent you already use can work in SelfCut with you: on the same timeline, with the same tools, while you watch. It goes through the Local Companion, an optional app for your computer.",
+  "agents.ask": "<b>Close the gaps between my clips,</b> <b>open on the title Highlights #12,</b> <b>and turn the music down a little.</b>",
+  "agents.p1.title": "You stay in charge",
+  "agents.p1.body": "Every change an agent makes is an ordinary edit, with an Undo. You choose whether agents may edit, only look, or stay out.",
+  "agents.p2.title": "You know what it sees",
+  "agents.p2.body": "Your video files stay on your machine. The project structure and the preview images an agent asks for do go to that agent, under its own terms.",
+  "agents.p3.title": "More from your own computer",
+  "agents.p3.body": "With ffmpeg, a free tool you add, the same app writes ProRes and DNxHR, uses your graphics chip, and opens files the browser cannot read.",
+  "agents.cta": "Set it up in the editor",
+  "agents.note": "Optional · Free · Windows, macOS, Linux",
+
   "proof.title": "Your footage <em>stays on your machine.</em>",
   "proof.1.title": "Footage that cannot leave this room",
   "proof.1.body": "Rushes under NDA, minors' faces, a medical or legal file, a journalist's source. Everything happens on your machine: there is no server to send anything to.",
@@ -90,17 +103,23 @@
 
   "faq.title": "Common questions",
   "faq.q1": "Are my videos uploaded to a server?",
-  "faq.a1": "No. Editing happens in your browser, on your device. Your videos go nowhere: nobody else can see them, us included.",
+  "faq.a1": "No. Editing happens in your browser, on your device. Your videos go nowhere: nobody else can see them, us included. One exception, and only if you set it up: an AI agent you connect receives the project details and preview images it asks for.",
   "faq.q2": "Is SelfCut really free?",
   "faq.a2": "Yes, entirely. Editing runs on your device, so there are no servers to pay for, and nothing to bill you for.",
   "faq.q3": "Which export formats are available?",
-  "faq.a3": "MP4 in 16:9 for YouTube, MP4 in 9:16 for TikTok, Reels and Shorts, and MP3 if you only want the sound.",
+  "faq.a3": "MP4 in 16:9 for YouTube, MP4 in 9:16 for TikTok, Reels and Shorts, and MP3 if you only want the sound. With the optional Companion and ffmpeg, ProRes and DNxHR too.",
   "faq.q4": "Does SelfCut work on a phone?",
   "faq.a4": "Yes. On a phone you edit with touch gestures, like CapCut. On a computer you get a precise timeline and the keyboard shortcuts of Premiere or Vegas.",
   "faq.q5": "Which browsers does SelfCut work in?",
   "faq.a5": "A recent Chrome, Edge, or Safari 16.4+. SelfCut decodes and encodes video on your own device through the WebCodecs API, and a browser that does not expose it gets a short explanation screen instead of a broken editor.",
   "faq.q6": "Are my projects saved, and can I move one to another computer?",
   "faq.a6": "Yes, automatically, in the browser on your device: reopen SelfCut and your edit is where you left it. One caveat: clearing the site's data clears the project with it. To put an edit somewhere safe, or carry it to another machine, save a .selfcut file. It holds the timeline and the asset details, not the video itself, which keeps it small; SelfCut asks you to reconnect the source files when you reopen it, matching them back by name, so pointing it at the folder is enough.",
+  "faq.q7": "Can an AI agent edit my video in SelfCut?",
+  "faq.a7": "Yes, on a computer. Install the optional Local Companion, connect it from the editor's preferences, then add it to an agent that supports MCP, such as Claude Code. The agent can cut, add titles, adjust sound and colour, ask for preview images and export. Its edits land on your timeline, and you can undo each one.",
+  "faq.a7.link": "Working with an AI agent",
+  "faq.q8": "Do I need the Local Companion?",
+  "faq.a8": "No. The editor is complete in the browser: timeline, captions, grading and export need nothing installed. The Companion is for working with an AI agent, for ProRes and DNxHR, and for files the browser cannot read. If it stops, your edit carries on.",
+  "faq.a8.link": "About the Local Companion",
 
   "closing.title": "Your next video starts here",
 

@@ -11,13 +11,19 @@
  * No Astro or Vite import here: the sitemap integration reads this from Node.
  */
 export const DOC_GROUPS = [
-  { id: 'start', pages: ['getting-started', 'interface', 'import'] },
+  { id: 'start', pages: ['getting-started', 'interface', 'import', 'how-do-i'] },
+  { id: 'learn', pages: ['tutorial-short', 'tutorial-interview', 'tutorial-gameplay'] },
   {
     id: 'edit',
-    pages: ['timeline', 'audio', 'subtitles', 'titles-transitions', 'picture', 'areas-animation'],
+    pages: ['timeline', 'tracks', 'nesting', 'audio', 'subtitles', 'titles-transitions'],
+  },
+  {
+    id: 'picture',
+    pages: ['preview', 'picture', 'speed', 'colour', 'effects', 'areas-animation', 'animation'],
   },
   { id: 'deliver', pages: ['export', 'handoff'] },
-  { id: 'reference', pages: ['projects', 'shortcuts', 'troubleshooting'] },
+  { id: 'companion', pages: ['companion', 'native-formats', 'agents'] },
+  { id: 'reference', pages: ['projects', 'preferences', 'phone', 'shortcuts', 'glossary', 'troubleshooting'] },
 ] as const;
 
 export type DocGroupId = (typeof DOC_GROUPS)[number]['id'];

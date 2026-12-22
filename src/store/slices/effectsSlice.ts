@@ -107,7 +107,7 @@ export function createEffectsSlice(
       });
     },
 
-    applyTransition: (clipId, type) => {
+    applyTransition: (clipId, type, durationMs = DEFAULT_CROSSFADE_MS) => {
       const p = get().project;
       const found = findClip(p, clipId);
       if (!found) return false;
@@ -137,7 +137,7 @@ export function createEffectsSlice(
       );
       const headroom = clip.timelineStartMs - (prevPrev ? clipEndMs(prevPrev) : 0);
       const window = Math.min(
-        DEFAULT_CROSSFADE_MS,
+        durationMs,
         clipDurationMs(prev) - MIN_CLIP_DURATION_MS,
         clipDurationMs(clip) - MIN_CLIP_DURATION_MS,
         headroom,

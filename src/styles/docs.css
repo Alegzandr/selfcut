@@ -81,16 +81,6 @@
   color: var(--text);
 }
 
-/* The editor's picture on the interface page: `.app` is 64em wide and sizes
-   itself from its font-size, so the column's width decides everything. */
-.docs-stage {
-  container-type: inline-size;
-  margin-top: 2.25rem;
-}
-.docs-stage .app {
-  font-size: calc(100cqw / 64);
-}
-
 /* ── The article ─────────────────────────────────────────────────────── */
 
 .prose {
@@ -158,6 +148,22 @@
   border-width: 1.5px 1.5px 0 0;
   rotate: 45deg;
 }
+/* A command to copy. It scrolls rather than wraps: a line break in the middle
+   would be read as part of it. */
+.prose pre {
+  margin-top: 1rem;
+  overflow-x: auto;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--hair);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.prose td code {
+  overflow-wrap: anywhere;
+}
 .prose .kbd-plus {
   margin-inline: 0.2em;
   color: var(--faint);
@@ -167,6 +173,22 @@
   padding-left: 1.1rem;
   border-left: 1px solid var(--hair-strong);
   color: var(--faint);
+}
+/* A screenshot. The editor is as dark as the page, so it needs an edge. */
+.prose figure {
+  margin: 1.75rem 0;
+  width: fit-content;
+  max-width: 100%;
+}
+.prose figure a {
+  display: block;
+}
+.prose figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--hair-strong);
+  border-radius: 0.5rem;
 }
 .prose table {
   width: 100%;
