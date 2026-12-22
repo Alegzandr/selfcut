@@ -1,0 +1,466 @@
+---
+/**
+ * Working with an AI agent, shown as what it is: a sentence, and the timeline
+ * it leaves behind.
+ *
+ * The request and the timeline run on one clock. Each clause lights up as its
+ * edit lands, then the toast the editor really shows offers to take all of it
+ * back, and pressing Undo is what rewinds the loop. Without motion it is a
+ * still of the finished edit, which tells the same story.
+ */
+import { docLangFor, docPath } from '../../docs/langs';
+import { appStringsFor } from '../../landing/appStrings';
+import type { LandingStrings } from '../../landing/strings';
+import type { LangCode } from '../../landing/langs';
+
+interface Props {
+  strings: LandingStrings;
+  code: LangCode;
+}
+
+const { strings, code } = Astro.props;
+const app = appStringsFor(code);
+
+const TOAST = app['companion.agentEdits_other'].replace('{{agent}}', 'Agent').replace('{{count}}', '3');
+
+const docLang = docLangFor(code);
+
+// Where each shot ends up once the gaps are closed, and how far to the right
+// of that it was before: percentages of the lane.
+const SHOTS = [
+  { name: 'highlight_01.mp4', strip: 'a', from: 0, to: 24, gap: 0 },
+  { name: 'highlight_02.mp4', strip: 'b', from: 24, to: 58, gap: 7 },
+  { name: 'highlight_03.mp4', strip: 'c', from: 58, to: 82, gap: 17 },
+];
+
+const POINTS = [
+  { title: strings['agents.p1.title'], body: strings['agents.p1.body'] },
+  { title: strings['agents.p2.title'], body: strings['agents.p2.body'] },
+  { title: strings['agents.p3.title'], body: strings['agents.p3.body'] },
+];
+---
+
+<section id="agents" aria-labelledby="agents-title">
+  <h2 id="agents-title" set:html={strings['agents.title']} />
+  <p class="lede">{strings['agents.lead']}</p>
+
+  <div class="scene" aria-hidden="true">
+    {/* One <b> per clause, from the dictionary. */}
+    <p class="ask" set:html={strings['agents.ask']} />
+
+    <div class="tracks">
+      <div class="lane">
+        <span class="clip title" style="--from: 0%; --to: 30%">
+          <svg viewBox="0 0 15 15"><use href="#i-Text"></use></svg><b>Highlights #12</b>
+        </span>
+      </div>
+      <div class="lane">
+        {
+          SHOTS.map((shot) => (
+            <span
+              class="clip video"
+              style={`--from: ${shot.from}%; --to: ${shot.to}%; --gap: ${shot.gap}cqw; --strip: url(/landing/strip-${shot.strip}.webp)`}
+            >
+              <b>{shot.name}</b>
+            </span>
+          ))
+        }
+      </div>
+      <div class="lane">
+        <span class="clip sound" style="--from: 0%; --to: 100%">
+          <i class="wave"></i>
+          <svg viewBox="0 0 15 15"><use href="#i-SpeakerLoud"></use></svg><b>music.mp3</b>
+        </span>
+      </div>
+
+      <div class="toast">
+        <svg viewBox="0 0 15 15"><use href="#i-Check"></use></svg>
+        <span>{TOAST}</span>
+        <span class="undo">{app['companion.undo']}</span>
+      </div>
+    </div>
+  </div>
+
+  <ul class="points">
+    {
+      POINTS.map((point) => (
+        <li>
+          <h3>{point.title}</h3>
+          <p>{point.body}</p>
+        </li>
+      ))
+    }
+  </ul>
+
+  <div class="more">
+    <a class="btn btn-ghost" href={`/${docPath(docLang, 'companion')}`} hreflang={docLang === code ? undefined : docLang}>{strings['agents.cta']}</a>
+    <p class="note">{strings['agents.note']}</p>
+  </div>
+</section>
+
+<style>
+  .scene {
+    --loop: 14s;
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr);
+    align-items: center;
+    gap: clamp(1.75rem, 4vw, 3.5rem);
+    margin-top: clamp(2.5rem, 5vw, 4rem);
+    padding: clamp(1.5rem, 3vw, 2.5rem);
+    border: 1px solid var(--hair);
+    border-radius: 1rem;
+    background: var(--raised);
+    overflow: hidden;
+  }
+
+  .ask {
+    font-family: var(--font-display);
+    font-size: clamp(1.25rem, 2.1vw, 1.625rem);
+    font-weight: 650;
+    letter-spacing: -0.018em;
+    line-height: 1.35;
+    text-wrap: pretty;
+  }
+  .ask:lang(ja),
+  .ask:lang(zh),
+  .ask:lang(ko) {
+    letter-spacing: 0;
+  }
+  .ask :global(b) {
+    font-weight: inherit;
+  }
+
+  /* The editor's timeline, at the replica's measurements. */
+  .tracks {
+    position: relative;
+    container-type: inline-size;
+    /* Room for the toast, which sits over the bottom of the editor. */
+    padding-bottom: 3.75rem;
+    font-family: var(--font-app);
+    font-size: 0.9375rem;
+    line-height: 1.4;
+  }
+  .lane {
+    position: relative;
+    height: 3.5em;
+    border-bottom: 1px solid var(--line);
+  }
+  .clip {
+    position: absolute;
+    top: 0.25em;
+    bottom: 0.25em;
+    left: var(--from);
+    width: calc(var(--to) - var(--from));
+    overflow: hidden;
+    border: 1px solid;
+    border-radius: 0.375em;
+  }
+  .clip b {
+    position: absolute;
+    left: 0.375em;
+    bottom: 0.15em;
+    max-width: calc(100% - 0.75em);
+    overflow: hidden;
+    font-size: 0.6875em;
+    font-weight: 500;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .clip.video {
+    background: var(--strip) 0 / auto 100% repeat-x var(--blue-950);
+    border-color: var(--blue-900);
+  }
+  .clip.video b {
+    color: white;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.7);
+  }
+  .clip.title {
+    background: linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--brand-900) 60%, transparent),
+      var(--brand-950)
+    );
+    border-color: var(--brand-700);
+    color: var(--brand-300);
+  }
+  .clip.sound {
+    background: linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--emerald-900) 60%, transparent),
+      var(--emerald-950)
+    );
+    border-color: var(--emerald-900);
+    color: var(--emerald-300);
+  }
+  /* Quieter music is a shorter waveform, which is how the editor draws it. */
+  .wave {
+    position: absolute;
+    inset: 0;
+    background: center / 100% 70% no-repeat url(/landing/waveform.webp);
+    scale: 1 0.6;
+  }
+  .clip.title b,
+  .clip.sound b {
+    left: 1.85em;
+    bottom: auto;
+    top: 0.15em;
+    max-width: calc(100% - 2.1em);
+  }
+  .clip.title svg,
+  .clip.sound svg {
+    position: absolute;
+    left: 0.375em;
+    top: 0.35em;
+    width: 0.8em;
+    height: 0.8em;
+  }
+
+  /* The editor's toast, `rounded-xl border-hair-strong bg-zinc-900 text-sm`. */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: max-content;
+    max-width: 100%;
+    padding: 0.55rem 1rem;
+    border: 1px solid var(--hair-strong);
+    border-radius: 0.75rem;
+    background: var(--zinc-900);
+    box-shadow: 0 1rem 2rem -0.75rem oklch(0% 0 0 / 0.8);
+    color: var(--zinc-200);
+    font-size: 0.875rem;
+  }
+  .toast svg {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--emerald-300);
+  }
+  @media (max-width: 30rem) {
+    .toast {
+      gap: 0.4rem;
+      padding-inline: 0.75rem;
+      font-size: 0.8125rem;
+      white-space: nowrap;
+    }
+  }
+  .undo {
+    flex: none;
+    margin-left: 0.25rem;
+    padding: 0.25rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--zinc-800);
+    color: var(--zinc-100);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .points {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: clamp(2rem, 4vw, 3rem);
+    padding: 0;
+    list-style: none;
+  }
+  .points li {
+    padding-right: clamp(1.25rem, 3vw, 2.5rem);
+  }
+  .points li + li {
+    padding-left: clamp(1.25rem, 3vw, 2.5rem);
+    border-left: 1px solid var(--hair);
+  }
+  .points p {
+    margin-top: 0.5rem;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+    margin-top: clamp(2rem, 4vw, 3rem);
+  }
+  /* An app for a computer: a phone keeps the explanation, not the button. */
+  @media (pointer: coarse) {
+    .more .btn {
+      display: none;
+    }
+  }
+
+  @media (max-width: 56rem) {
+    .scene {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 48rem) {
+    .points {
+      grid-template-columns: 1fr;
+    }
+    .points li,
+    .points li + li {
+      padding: 1.5rem 0;
+      border-left: 0;
+    }
+    .points li + li {
+      border-top: 1px solid var(--hair);
+    }
+    .points li:first-child {
+      padding-top: 0;
+    }
+    .points li:last-child {
+      padding-bottom: 0;
+    }
+  }
+
+  /* Read, edit, edit, edit, toast, hold, Undo, and everything goes back. */
+  @media (prefers-reduced-motion: no-preference) {
+    .ask :global(b) {
+      animation: clause-1 var(--loop) linear infinite;
+    }
+    .ask :global(b:nth-of-type(2)) {
+      animation-name: clause-2;
+    }
+    .ask :global(b:nth-of-type(3)) {
+      animation-name: clause-3;
+    }
+    .clip.video {
+      animation: close-gap var(--loop) var(--ease-out) infinite;
+    }
+    .clip.title {
+      animation: add-title var(--loop) var(--ease-out) infinite;
+    }
+    .wave {
+      animation: turn-down var(--loop) var(--ease-out) infinite;
+    }
+    .toast {
+      animation: toast var(--loop) var(--ease-out) infinite;
+    }
+    .undo {
+      animation: press var(--loop) linear infinite;
+    }
+
+    @keyframes clause-1 {
+      0%,
+      6% {
+        color: var(--heading-dim);
+      }
+      9%,
+      89% {
+        color: var(--text);
+      }
+      93%,
+      100% {
+        color: var(--heading-dim);
+      }
+    }
+    @keyframes clause-2 {
+      0%,
+      22% {
+        color: var(--heading-dim);
+      }
+      25%,
+      89% {
+        color: var(--text);
+      }
+      93%,
+      100% {
+        color: var(--heading-dim);
+      }
+    }
+    @keyframes clause-3 {
+      0%,
+      38% {
+        color: var(--heading-dim);
+      }
+      41%,
+      89% {
+        color: var(--text);
+      }
+      93%,
+      100% {
+        color: var(--heading-dim);
+      }
+    }
+    @keyframes close-gap {
+      0%,
+      10% {
+        translate: var(--gap) 0;
+      }
+      16%,
+      89% {
+        translate: 0 0;
+      }
+      93%,
+      100% {
+        translate: var(--gap) 0;
+      }
+    }
+    @keyframes add-title {
+      0%,
+      26% {
+        opacity: 0;
+      }
+      29%,
+      89% {
+        opacity: 1;
+      }
+      91%,
+      100% {
+        opacity: 0;
+      }
+    }
+    @keyframes turn-down {
+      0%,
+      42% {
+        scale: 1 1;
+      }
+      47%,
+      89% {
+        scale: 1 0.6;
+      }
+      93%,
+      100% {
+        scale: 1 1;
+      }
+    }
+    @keyframes toast {
+      0%,
+      50% {
+        opacity: 0;
+        translate: -50% 1rem;
+      }
+      53%,
+      89% {
+        opacity: 1;
+        translate: -50% 0;
+      }
+      92%,
+      100% {
+        opacity: 0;
+        translate: -50% 1rem;
+      }
+    }
+    @keyframes press {
+      0%,
+      86% {
+        background: var(--zinc-800);
+      }
+      87%,
+      89% {
+        background: var(--zinc-700);
+      }
+      90%,
+      100% {
+        background: var(--zinc-800);
+      }
+    }
+  }
+</style>

@@ -1,3 +1,4 @@
+import type { DocPageId } from '../docs/pages';
 import type { LangCode } from './langs';
 
 import de from './locales/de.json';
@@ -32,11 +33,18 @@ export const STRINGS = {
 
 export const stringsFor = (code: LangCode): LandingStrings => STRINGS[code];
 
+interface FaqEntry {
+  question: string;
+  answer: string;
+  /** Where the documentation takes over from the answer. */
+  more?: { label: string; page: DocPageId };
+}
+
 /**
  * The FAQ, in page order. Shared by the FAQ section and by the FAQPage
  * structured data, which has to list exactly what the page shows.
  */
-export function faqEntries(strings: LandingStrings): { question: string; answer: string }[] {
+export function faqEntries(strings: LandingStrings): FaqEntry[] {
   return [
     { question: strings['faq.q1'], answer: strings['faq.a1'] },
     { question: strings['faq.q2'], answer: strings['faq.a2'] },
@@ -44,5 +52,15 @@ export function faqEntries(strings: LandingStrings): { question: string; answer:
     { question: strings['faq.q4'], answer: strings['faq.a4'] },
     { question: strings['faq.q5'], answer: strings['faq.a5'] },
     { question: strings['faq.q6'], answer: strings['faq.a6'] },
+    {
+      question: strings['faq.q7'],
+      answer: strings['faq.a7'],
+      more: { label: strings['faq.a7.link'], page: 'agents' },
+    },
+    {
+      question: strings['faq.q8'],
+      answer: strings['faq.a8'],
+      more: { label: strings['faq.a8.link'], page: 'companion' },
+    },
   ];
 }

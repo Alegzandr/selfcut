@@ -201,6 +201,10 @@ h3 {
   word-break: auto-phrase;
   line-break: strict;
 }
+/* Korean separates its words with spaces, and breaks there. */
+:lang(ko) :is(h1, h2, h3, p, dd, li) {
+  word-break: keep-all;
+}
 h1 em,
 h2 em {
   font-style: normal;

@@ -6,7 +6,7 @@
   "og.imageAlt": "Die Oberfläche von SelfCut: Videovorschau, Bearbeitungsleiste und Zeitleiste mit einem Videoclip und seiner Tonspur.",
   "twitter.description": "Videoschnitt im Browser: nichts wird hochgeladen, Untertitel auf dem eigenen Rechner transkribiert, Export bis 4K.",
   "schema.browserReq": "Browser mit WebCodecs (aktuelles Chrome oder Edge, Safari 16.4+)",
-  "schema.description": "Videoeditor, der vollständig im Browser läuft: Schnitt auf einer Zeitleiste, Farbkorrektur mit Kurven und .cube-LUTs, Chroma Key für den Greenscreen, Keyframes und per Tracker verfolgte Masken, lokal transkribierte Untertitel. Export als MP4 in 16:9, 9:16, 1:1 und 4:5 bis 4K, in H.264, HEVC oder AV1, oder als MP3. Kostenlos, ohne Wasserzeichen, keine Datei wird hochgeladen.",
+  "schema.description": "Videoeditor, der vollständig im Browser läuft: Schnitt auf einer Zeitleiste, Farbkorrektur mit Kurven und .cube-LUTs, Chroma Key für den Greenscreen, Keyframes und per Tracker verfolgte Masken, lokal transkribierte Untertitel. Export als MP4 in 16:9, 9:16, 1:1 und 4:5 bis 4K, in H.264, HEVC oder AV1, oder als MP3. Kostenlos, ohne Wasserzeichen, keine Datei wird hochgeladen. Eine optionale Begleit-App für Windows, macOS und Linux ergänzt den Export in ProRes und DNxHR und lässt KI-Agenten über MCP schneiden.",
 
   "skip": "Zum Inhalt springen",
 
@@ -14,11 +14,12 @@
 
   "nav.label": "Abschnitte",
   "nav.formats": "Formate",
+  "nav.agents": "Agenten",
   "nav.privacy": "Datenschutz",
   "nav.docs": "Dokumentation",
 
   "hero.title": "Hier geschnitten.<br /><em>Überall gesehen.</em>",
-  "hero.lead": "Ein vollständiger Videoeditor, der auf deinem eigenen Rechner oder Smartphone läuft: Timeline, Untertitel, Farbkorrektur, getrackte Masken, Export bis 4K. Dein Material wird nie hochgeladen.",
+  "hero.lead": "Ein vollständiger Videoeditor, der auf deinem eigenen Rechner oder Smartphone läuft: Timeline, Untertitel, Farbkorrektur, getrackte Masken, Export bis 4K. Dein Material wird nie hochgeladen. Am Computer kann der KI-Agent, den du schon nutzt, mitschneiden.",
   "hero.cta": "Mit dem Schnitt beginnen",
   "hero.note": "Kostenlos · Ohne Konto · Ohne Installation",
   "hero.more": "Sieh, was er kann",
@@ -67,6 +68,18 @@
   "depth.text.dt": "Text und Übergänge",
   "depth.text.dd": "Titel mit sechs Schriften, Kontur und Untertitel-Pille, Farbflächen, Verläufe und gezeichnete Formen. Neun Übergänge, gerendert aus der Überlappung zweier Clips.",
 
+  "agents.title": "Sag, was du willst. <em>Behalte das letzte Wort.</em>",
+  "agents.lead": "Der KI-Agent, den du schon nutzt, kann in SelfCut mitarbeiten: auf derselben Timeline, mit denselben Werkzeugen, vor deinen Augen. Das läuft über den lokalen Companion, eine optionale App für deinen Computer.",
+  "agents.ask": "<b>Schließ die Lücken zwischen meinen Clips,</b> <b>beginn mit dem Titel Highlights #12</b> <b>und mach die Musik etwas leiser.</b>",
+  "agents.p1.title": "Du behältst die Kontrolle",
+  "agents.p1.body": "Jede Änderung eines Agenten ist ein normaler Bearbeitungsschritt, den du rückgängig machen kannst. Du entscheidest, ob Agenten bearbeiten, nur zusehen oder draußen bleiben.",
+  "agents.p2.title": "Du weißt, was er sieht",
+  "agents.p2.body": "Deine Videodateien bleiben auf deinem Rechner. Die Projektstruktur und die Vorschaubilder, die ein Agent anfordert, gehen dagegen an diesen Agenten, zu dessen eigenen Bedingungen.",
+  "agents.p3.title": "Mehr aus deinem Computer",
+  "agents.p3.body": "Mit ffmpeg, einem kostenlosen Werkzeug, das du ergänzt, schreibt dieselbe App ProRes und DNxHR, nutzt deinen Grafikchip und öffnet Dateien, die der Browser nicht lesen kann.",
+  "agents.cta": "Companion einrichten",
+  "agents.note": "Optional · Kostenlos · Windows, macOS, Linux",
+
   "proof.title": "Dein Material <em>bleibt auf deinem Rechner.</em>",
   "proof.1.title": "Material, das hier nicht wegkann",
   "proof.1.body": "Aufnahmen unter Geheimhaltung, Gesichter von Minderjährigen, eine Patienten- oder Gerichtsakte, die Quelle einer Recherche. Alles läuft auf deinem Rechner: Es gibt keinen Server, an den irgendetwas gehen könnte.",
@@ -90,17 +103,23 @@
 
   "faq.title": "Häufige Fragen",
   "faq.q1": "Werden meine Videos auf einen Server hochgeladen?",
-  "faq.a1": "Nein. Der Schnitt passiert in deinem Browser, auf deinem Gerät. Deine Videos gehen nirgendwohin: niemand sonst kann sie sehen, wir auch nicht.",
+  "faq.a1": "Nein. Der Schnitt passiert in deinem Browser, auf deinem Gerät. Deine Videos gehen nirgendwohin: niemand sonst kann sie sehen, wir auch nicht. Eine Ausnahme, und nur wenn du sie einrichtest: Ein KI-Agent, den du verbindest, erhält die Projektdaten und Vorschaubilder, die er anfordert.",
   "faq.q2": "Ist SelfCut wirklich kostenlos?",
   "faq.a2": "Ja, vollständig. Der Schnitt läuft auf deinem Gerät, also gibt es keine Server zu bezahlen und nichts, was wir dir berechnen müssten.",
   "faq.q3": "Welche Exportformate gibt es?",
-  "faq.a3": "MP4 in 16:9 für YouTube, MP4 in 9:16 für TikTok, Reels und Shorts, und MP3, wenn du nur den Ton behalten willst.",
+  "faq.a3": "MP4 in 16:9 für YouTube, MP4 in 9:16 für TikTok, Reels und Shorts, und MP3, wenn du nur den Ton behalten willst. Mit dem optionalen Companion und ffmpeg auch ProRes und DNxHR.",
   "faq.q4": "Funktioniert SelfCut auf dem Handy?",
   "faq.a4": "Ja. Auf dem Handy schneidest du mit Touch-Gesten, wie bei CapCut. Am Computer bekommst du eine präzise Zeitleiste und die Tastenkürzel von Premiere oder Vegas.",
   "faq.q5": "In welchen Browsern läuft SelfCut?",
   "faq.a5": "Ein aktuelles Chrome, Edge oder Safari 16.4+. SelfCut dekodiert und kodiert Video auf deinem eigenen Gerät über die WebCodecs-API; ein Browser, der sie nicht bereitstellt, bekommt einen kurzen Erklärbildschirm statt eines kaputten Editors.",
   "faq.q6": "Werden meine Projekte gespeichert, und kann ich eines mitnehmen?",
   "faq.a6": "Ja, automatisch, im Browser auf deinem Gerät: SelfCut wieder öffnen und der Schnitt ist da, wo du ihn gelassen hast. Ein Vorbehalt: Wer die Websitedaten löscht, löscht das Projekt mit. Um einen Schnitt in Sicherheit zu bringen oder auf einen anderen Rechner mitzunehmen, speicherst du eine .selfcut-Datei. Sie enthält die Zeitleiste und die Angaben zu den Medien, nicht die Videos selbst, und bleibt damit klein; SelfCut bittet dich beim Öffnen, die Quelldateien neu zu verbinden, und findet sie über ihren Namen wieder, sodass der Ordner genügt.",
+  "faq.q7": "Kann ein KI-Agent mein Video in SelfCut schneiden?",
+  "faq.a7": "Ja, am Computer. Installiere den optionalen lokalen Companion, verbinde ihn in den Einstellungen des Editors und füge ihn einem Agenten hinzu, der MCP unterstützt, etwa Claude Code. Der Agent kann schneiden, Titel setzen, Ton und Farbe anpassen, Vorschaubilder anfordern und exportieren. Seine Änderungen landen auf deiner Timeline, und jede lässt sich rückgängig machen.",
+  "faq.a7.link": "Mit einem KI-Agenten arbeiten",
+  "faq.q8": "Brauche ich den lokalen Companion?",
+  "faq.a8": "Nein. Der Editor ist im Browser vollständig: Timeline, Untertitel, Farbkorrektur und Export brauchen keine Installation. Der Companion ist für die Arbeit mit einem KI-Agenten da, für ProRes und DNxHR und für Dateien, die der Browser nicht lesen kann. Wenn er ausfällt, geht dein Schnitt weiter.",
+  "faq.a8.link": "Über den lokalen Companion",
 
   "closing.title": "Dein nächstes Video beginnt hier",
 

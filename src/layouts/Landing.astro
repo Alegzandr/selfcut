@@ -1,4 +1,5 @@
 ---
+import Agents from '../components/landing/Agents.astro';
 import Captions from '../components/landing/Captions.astro';
 import Closing from '../components/landing/Closing.astro';
 import Cut from '../components/landing/Cut.astro';
@@ -94,9 +95,10 @@ const isDefault = lang === DEFAULT_LANG;
       <Captions strings={strings} />
       <Formats strings={strings} code={code} />
       <Depth strings={strings} code={code} />
+      <Agents strings={strings} code={code} />
       <Proof strings={strings} />
       <Spec strings={strings} />
-      <Faq strings={strings} />
+      <Faq strings={strings} code={lang.code} />
       <Closing strings={strings} />
     </main>
 

@@ -20,6 +20,7 @@ const docLang = docLangFor(code);
 const LINKS = [
   { href: `${base}#features`, label: strings['footer.features'] },
   { href: `${base}#formats`, label: strings['nav.formats'] },
+  { href: `${base}#agents`, label: strings['nav.agents'] },
   { href: `${base}#privacy`, label: strings['nav.privacy'] },
   { href: `${base}#faq`, label: strings['footer.faq'] },
 ];
@@ -84,6 +85,7 @@ const LINKS = [
     color: var(--muted);
     font-size: 0.9375rem;
     text-decoration: none;
+    white-space: nowrap;
     transition: color 0.15s ease-out;
   }
   nav a:hover,

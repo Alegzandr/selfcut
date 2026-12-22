@@ -6,7 +6,7 @@
   "og.imageAlt": "L'interface de SelfCut : aperçu vidéo, barre d'outils de montage et timeline avec un clip vidéo et sa piste audio.",
   "twitter.description": "Montage vidéo dans le navigateur : rien n'est uploadé, sous-titres transcrits sur votre machine, export jusqu'en 4K.",
   "schema.browserReq": "Navigateur avec WebCodecs (Chrome ou Edge récent, Safari 16.4+)",
-  "schema.description": "Éditeur vidéo qui tourne entièrement dans le navigateur : montage sur timeline, étalonnage avec courbes et LUT .cube, incrustation sur fond vert, keyframes et masques suivis par tracker, sous-titres transcrits en local. Export MP4 en 16:9, 9:16, 1:1 et 4:5 jusqu'en 4K, en H.264, HEVC ou AV1, ou MP3. Gratuit, sans filigrane, aucun fichier n'est uploadé.",
+  "schema.description": "Éditeur vidéo qui tourne entièrement dans le navigateur : montage sur timeline, étalonnage avec courbes et LUT .cube, incrustation sur fond vert, keyframes et masques suivis par tracker, sous-titres transcrits en local. Export MP4 en 16:9, 9:16, 1:1 et 4:5 jusqu'en 4K, en H.264, HEVC ou AV1, ou MP3. Gratuit, sans filigrane, aucun fichier n'est uploadé. Une application compagnon facultative pour Windows, macOS et Linux ajoute l'export ProRes et DNxHR et permet à des agents IA de monter via MCP.",
 
   "skip": "Aller au contenu",
 
@@ -14,11 +14,12 @@
 
   "nav.label": "Sections",
   "nav.formats": "Formats",
+  "nav.agents": "Agents",
   "nav.privacy": "Confidentialité",
   "nav.docs": "Documentation",
 
   "hero.title": "Montée ici.<br /><em>Vue partout.</em>",
-  "hero.lead": "Un éditeur vidéo complet qui tourne sur votre ordinateur ou votre téléphone : timeline, sous-titres, étalonnage, masques suivis, export jusqu'en 4K. Vos rushes ne sont jamais envoyés.",
+  "hero.lead": "Un éditeur vidéo complet qui tourne sur votre ordinateur ou votre téléphone : timeline, sous-titres, étalonnage, masques suivis, export jusqu'en 4K. Vos rushes ne sont jamais envoyés. Sur ordinateur, l'agent IA que vous utilisez déjà peut monter à vos côtés.",
   "hero.cta": "Commencer un montage",
   "hero.note": "Gratuit · Sans compte · Rien à installer",
   "hero.more": "Voir ce qu'il sait faire",
@@ -67,6 +68,18 @@
   "depth.text.dt": "Textes et transitions",
   "depth.text.dd": "Titres avec six polices, un contour et une pastille de sous-titre, aplats de couleur, dégradés et formes tracées. Neuf transitions rendues depuis le recouvrement de deux clips.",
 
+  "agents.title": "Demandez la coupe. <em>Gardez le dernier mot.</em>",
+  "agents.lead": "L'agent IA que vous utilisez déjà peut travailler avec vous dans SelfCut : sur la même timeline, avec les mêmes outils, sous vos yeux. Il passe par le Companion local, une application facultative pour votre ordinateur.",
+  "agents.ask": "<b>Referme les trous entre mes clips,</b> <b>ouvre sur le titre Highlights #12,</b> <b>et baisse un peu la musique.</b>",
+  "agents.p1.title": "Vous gardez la main",
+  "agents.p1.body": "Chaque changement fait par un agent est une modification ordinaire, que vous pouvez annuler. À vous de choisir s'il peut modifier, seulement regarder, ou n'avoir aucun accès.",
+  "agents.p2.title": "Vous savez ce qu'il voit",
+  "agents.p2.body": "Vos fichiers vidéo restent sur votre machine. La structure du projet et les images d'aperçu qu'un agent demande, elles, partent chez cet agent, selon ses propres conditions.",
+  "agents.p3.title": "Tirez plus de votre ordinateur",
+  "agents.p3.body": "Avec ffmpeg, un outil gratuit à ajouter, la même application écrit du ProRes et du DNxHR, utilise votre puce graphique et ouvre des fichiers que le navigateur ne sait pas lire.",
+  "agents.cta": "Installer le Companion",
+  "agents.note": "Facultatif · Gratuit · Windows, macOS, Linux",
+
   "proof.title": "Vos rushes <em>restent sur votre machine.</em>",
   "proof.1.title": "Des rushes qui ne peuvent pas sortir d'ici",
   "proof.1.body": "Rushes sous NDA, visages de mineurs, dossier médical ou juridique, source journalistique. Tout se passe sur votre machine : il n'y a aucun serveur vers lequel envoyer quoi que ce soit.",
@@ -90,17 +103,23 @@
 
   "faq.title": "Questions fréquentes",
   "faq.q1": "Mes vidéos sont-elles envoyées sur un serveur ?",
-  "faq.a1": "Non. Le montage se fait dans votre navigateur, sur votre appareil. Vos vidéos ne vont nulle part : personne d'autre ne peut les voir, pas même nous.",
+  "faq.a1": "Non. Le montage se fait dans votre navigateur, sur votre appareil. Vos vidéos ne vont nulle part : personne d'autre ne peut les voir, pas même nous. Une seule exception, et seulement si vous la mettez en place : un agent IA que vous connectez reçoit les détails du projet et les images d'aperçu qu'il demande.",
   "faq.q2": "SelfCut est-il vraiment gratuit ?",
   "faq.a2": "Oui, entièrement. Le montage tourne sur votre appareil : il n'y a aucun serveur à payer, donc rien à vous facturer.",
   "faq.q3": "Quels formats d'export sont disponibles ?",
-  "faq.a3": "MP4 en 16:9 pour YouTube, MP4 en 9:16 pour TikTok, Reels et Shorts, et MP3 si vous ne voulez garder que le son.",
+  "faq.a3": "MP4 en 16:9 pour YouTube, MP4 en 9:16 pour TikTok, Reels et Shorts, et MP3 si vous ne voulez garder que le son. Avec le Companion, facultatif, et ffmpeg, ProRes et DNxHR en plus.",
   "faq.q4": "SelfCut fonctionne-t-il sur téléphone ?",
   "faq.a4": "Oui. Sur téléphone, vous montez avec des gestes tactiles, comme sur CapCut. Sur ordinateur, vous retrouvez une timeline précise et les raccourcis clavier de Premiere ou Vegas.",
   "faq.q5": "Sur quels navigateurs SelfCut fonctionne-t-il ?",
   "faq.a5": "Chrome, Edge ou Safari 16.4+ à jour. SelfCut décode et encode la vidéo sur votre appareil via l'API WebCodecs ; un navigateur qui ne l'expose pas reçoit un écran d'explication plutôt qu'un éditeur cassé.",
   "faq.q6": "Mes projets sont-ils sauvegardés, et puis-je en emporter un ailleurs ?",
   "faq.a6": "Oui, automatiquement, dans le navigateur, sur votre appareil : rouvrez SelfCut et votre montage est là où vous l'aviez laissé. Une réserve : vider les données du site efface le projet avec elles. Pour mettre un montage à l'abri, ou l'emporter sur une autre machine, enregistrez un fichier .selfcut. Il contient la timeline et le détail des médias, pas les vidéos elles-mêmes, ce qui le garde léger ; SelfCut vous demande de reconnecter les fichiers sources à la réouverture, en les retrouvant par leur nom, si bien que désigner le dossier suffit.",
+  "faq.q7": "Un agent IA peut-il monter ma vidéo dans SelfCut ?",
+  "faq.a7": "Oui, sur ordinateur. Installez le Companion local, facultatif, connectez-le depuis les préférences de l'éditeur, puis ajoutez-le à un agent compatible MCP, comme Claude Code. L'agent peut couper, poser des titres, régler le son et la couleur, demander des images d'aperçu et exporter. Ses modifications arrivent sur votre timeline, et chacune s'annule.",
+  "faq.a7.link": "Travailler avec un agent IA",
+  "faq.q8": "Ai-je besoin du Companion local ?",
+  "faq.a8": "Non. L'éditeur est complet dans le navigateur : timeline, sous-titres, étalonnage et export ne demandent aucune installation. Le Companion sert à travailler avec un agent IA, à sortir du ProRes ou du DNxHR, et à ouvrir les fichiers que le navigateur ne sait pas lire. S'il s'arrête, votre montage continue.",
+  "faq.a8.link": "À propos du Companion local",
 
   "closing.title": "Votre prochaine vidéo commence ici",
 

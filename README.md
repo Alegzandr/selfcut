@@ -98,6 +98,18 @@ one 24-bit WAV per track that makes sound, and the rushes themselves; or a
 video master (1080p, 4K, up to 120 fps). Sound behind that door always leaves
 raw, the final mix is the editor's.
 
+**Work with an AI agent, if you use one.** With the optional
+[Local Companion](https://selfcut.alegzandr.com/en/docs/companion/), an agent that speaks MCP (Claude Code,
+Claude Desktop and others) can work on the project open in your browser: cut,
+title, mix, grade, look at preview frames, export. Its edits land on your
+timeline as you watch, each one can be undone, and you choose whether agents may
+edit, only look, or see nothing.
+
+**Use more of your computer, if you want to.** The same Companion, with ffmpeg
+installed, writes ProRes and DNxHR, encodes on your hardware encoder and opens
+files the browser cannot read. SelfCut is complete without it: nothing above
+this paragraph and the previous one needs an install.
+
 Interface available in English, French, German, Spanish, Brazilian
 Portuguese, Japanese, Simplified Chinese and Korean.
 
@@ -109,6 +121,9 @@ is local, so a faster machine means a faster export.
 
 Your project is saved in the browser, on your device. Clearing site data clears
 the project - save a `.selfcut` file if it matters.
+
+The Local Companion runs on Windows, macOS and Linux. Installing it, connecting
+it and what an agent gets to see are covered in [the documentation](https://selfcut.alegzandr.com/en/docs/companion/).
 
 ---
 
@@ -148,6 +163,16 @@ The editor is `src/pages/app/index.astro`: a bare shell whose only script
 imports `src/main.tsx`. Deliberately not an Astro island - the app mounts its
 own React root - which is why that page installs Vite's React Fast Refresh
 preamble by hand in dev.
+
+`src/companion/` is everything in the web app that knows the Local Companion
+exists, and `companion/` is the native app itself, in Rust. Neither holds a
+second editing engine: agents and native exports go through the same store,
+compositor and exporter as a click does. Only a small connection stub
+(`src/companion/store.ts`) ships with the editor, and it makes no request until
+someone asks to connect. The protocol, the security model and the reasons are in
+[`docs/companion-architecture.md`](docs/companion-architecture.md), which is the
+contract between the two halves: change it with the code. The tools an agent
+gets are listed in [`docs/mcp.md`](docs/mcp.md).
 
 Astro's own build steps live in `integrations/`: the ffmpeg core and
 onnxruntime copies, the COOP/COEP dev headers, the sitemap, and the offline
