@@ -174,6 +174,11 @@ someone asks to connect. The protocol, the security model and the reasons are in
 contract between the two halves: change it with the code. The tools an agent
 gets are listed in [`docs/mcp.md`](docs/mcp.md).
 
+`src/receive/` takes a clip from Rollback, a Windows app that records games, when
+its link opened the page. It needs no Companion, and contacts nothing without such
+a link. The contract with that app is
+[`docs/receive-clip.md`](docs/receive-clip.md).
+
 Astro's own build steps live in `integrations/`: the ffmpeg core and
 onnxruntime copies, the COOP/COEP dev headers, the sitemap, and the offline
 cache manifest.

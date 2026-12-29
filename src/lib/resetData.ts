@@ -15,7 +15,8 @@ import { deleteFolderLibrary, suspendPersistence } from './persistence';
  *  - localStorage, everything under `selfcut.`: the preferences and the id of
  *    the project to reopen.
  *  - OPFS `exports/`: the scratch file of the last export, which is a whole
- *    video and can be gigabytes.
+ *    video and can be gigabytes. And `received/`, the clip another app handed
+ *    over in this session.
  *  - The storage folder, when one was chosen: the media copies the library
  *    keeps there, and only those - the folder itself and anything else in it
  *    are the user's. Needs the folder to be reachable in this session; a copy

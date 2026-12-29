@@ -11,6 +11,10 @@
  *   canvas animation feeds a CanvasSource whose output is muxed to MP4.
  *   Video-only on purpose - a video with audio imports as a *linked pair*
  *   (two clips), which would complicate every clip-count assertion.
+ * - gameplay.mp4: clip.mp4 with two AAC tracks, as Rollback records them: the
+ *   game first (440 Hz throughout), then a microphone that only speaks in the
+ *   second half (880 Hz), which is what tells one waveform from the other.
+ *   The one fixture that takes ffmpeg.
  * - tone.wav: 2 s of 16-bit PCM mono at 22.05 kHz with an amplitude
  *   envelope, written directly from Node (RIFF header + samples).
  * - checker.png: a 256x256 black-and-white checkerboard, written directly from
@@ -20,6 +24,7 @@
  *   to near zero once something has actually blurred it.
  */
 import { chromium } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +99,19 @@ async function generateMp4() {
   } finally {
     await browser.close();
   }
+}
+
+async function generateGameplay() {
+  const out = path.join(here, 'gameplay.mp4');
+  execFileSync('ffmpeg', [
+    ...['-v', 'error', '-y', '-i', path.join(here, 'clip.mp4')],
+    // lavfi's sine peaks at 1/8 of full scale: brought up to 0.8.
+    ...['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3,volume=6.4'],
+    ...['-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=1.5,volume=6.4,adelay=1500'],
+    ...['-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '64k'],
+    ...['-movflags', '+faststart', '-fflags', '+bitexact', out],
+  ]);
+  console.log(`gameplay.mp4: ${(await readFile(out)).length} bytes`);
 }
 
 async function generateWav() {
@@ -177,5 +195,6 @@ async function generateCheckerPng() {
 }
 
 await generateMp4();
+await generateGameplay();
 await generateWav();
 await generateCheckerPng();

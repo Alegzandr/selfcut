@@ -1,6 +1,7 @@
 import { createHash, createHmac, webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ClientDeps, LoopbackPermission } from './client';
+import type { LoopbackPermission } from '../lib/loopback';
+import type { ClientDeps } from './client';
 import { COMPANION_KEY, type CompanionRecord } from './store';
 
 /**
