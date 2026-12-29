@@ -45,7 +45,7 @@ describe('fieldKeepsKey', () => {
   const field = (tagName: string, type?: string) => ({ tagName, type, isContentEditable: false });
 
   it('lets undo and redo through a field that holds no text', () => {
-    for (const target of [field('INPUT', 'range'), field('INPUT', 'checkbox'), field('INPUT', 'color'), field('SELECT')]) {
+    for (const target of [field('INPUT', 'checkbox'), field('INPUT', 'color'), field('SELECT')]) {
       expect(fieldKeepsKey(target, press('z', { ctrlKey: true }))).toBe(false);
       expect(fieldKeepsKey(target, press('Z', { metaKey: true }))).toBe(false);
       expect(fieldKeepsKey(target, press('y', { ctrlKey: true }))).toBe(false);
@@ -53,6 +53,19 @@ describe('fieldKeepsKey', () => {
       expect(fieldKeepsKey(target, press('z'))).toBe(true);
       expect(fieldKeepsKey(target, press('ArrowLeft'))).toBe(true);
     }
+  });
+
+  it('leaves a slider only the keys that move it', () => {
+    const slider = field('INPUT', 'range');
+    for (const key of ['ArrowLeft', 'ArrowUp', 'Home', 'End', 'PageUp']) {
+      expect(fieldKeepsKey(slider, press(key))).toBe(true);
+    }
+    for (const key of [' ', 's', 'z', 'Delete', 'Escape']) {
+      expect(fieldKeepsKey(slider, press(key))).toBe(false);
+    }
+    expect(fieldKeepsKey(slider, press('z', { ctrlKey: true }))).toBe(false);
+    expect(fieldKeepsKey(slider, press('ArrowRight', { ctrlKey: true }))).toBe(false);
+    expect(fieldKeepsKey(slider, press('ArrowRight', { altKey: true }))).toBe(false);
   });
 
   it('leaves a text field its own undo', () => {

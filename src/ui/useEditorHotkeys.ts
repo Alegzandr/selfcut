@@ -15,6 +15,7 @@ import { compPath, EASE_IDS, isCompClip } from '../model';
 import { focusIsKeyboardDriven } from '../lib/focusModality';
 import { openProject, saveProject } from './projectActions';
 import { PLAYBACK_SKIP_BACK_MS, PLAYBACK_SKIP_FORWARD_MS } from '../app/config';
+import { SLIDER_VALUE_KEYS } from '../lib/sliderKeyGesture';
 import { shuttleStep } from '../lib/shuttle';
 import { modalDialogOpen } from './useModalDialog';
 
@@ -191,14 +192,18 @@ export function shortcutKey(e: Pick<KeyboardEvent, 'key' | 'code'>): string {
 }
 
 /** Input types with no text in them, hence no undo of their own to protect. */
-const TEXTLESS_INPUTS = new Set(['range', 'checkbox', 'radio', 'color', 'file', 'button']);
+const TEXTLESS_INPUTS = new Set(['checkbox', 'radio', 'color', 'file', 'button']);
 
 /**
  * Whether a focused form field keeps this key press for itself.
  *
- * A field takes every key, except undo and redo where there is no text to undo:
- * a slider keeps the focus after a drag, and Ctrl+Z right after it has to take
- * that drag back rather than do nothing.
+ * A slider only wants the keys that move it. It keeps the focus after a drag,
+ * and the user is back on the timeline by then: Space has to play and S has to
+ * split, as if nothing were focused. With Ctrl, Cmd or Alt an arrow is a
+ * shortcut rather than a value change.
+ *
+ * Any other field takes every key, except undo and redo where there is no text
+ * to undo.
  */
 export function fieldKeepsKey(
   target: Pick<HTMLElement, 'tagName' | 'isContentEditable'> & { type?: string },
@@ -206,9 +211,13 @@ export function fieldKeepsKey(
 ): boolean {
   if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
   if (target.tagName !== 'INPUT' && target.tagName !== 'SELECT') return false;
-  if (target.tagName === 'INPUT' && !TEXTLESS_INPUTS.has(target.type ?? 'text')) return true;
+  const mod = e.ctrlKey || e.metaKey;
+  if (target.tagName === 'INPUT') {
+    if (target.type === 'range') return SLIDER_VALUE_KEYS.has(e.key) && !mod && !e.altKey;
+    if (!TEXTLESS_INPUTS.has(target.type ?? 'text')) return true;
+  }
   const key = shortcutKey(e);
-  return !((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y'));
+  return !(mod && !e.altKey && (key === 'z' || key === 'y'));
 }
 
 export function useEditorHotkeys() {

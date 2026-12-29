@@ -3,9 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Undo right after a slider. A range input keeps the focus once it is released,
- * and the editor's shortcuts used to stay out of every focused input, so Ctrl+Z
- * did nothing until the user clicked somewhere else.
+ * Shortcuts right after a slider. A range input keeps the focus once it is
+ * released, and the editor's shortcuts used to stay out of every focused input,
+ * so Ctrl+Z, Space or S did nothing until the user clicked somewhere else.
  */
 
 const FIXTURE_PNG = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'checker.png');
@@ -59,4 +59,23 @@ test('a slider moved with the arrow keys is an undo step of its own', async ({ p
   await page.keyboard.press('Control+z');
   await clip(page).click();
   await expect(scale(page)).toHaveValue(dragged);
+});
+
+test('Space and S reach the timeline after a slider, the bare arrows do not', async ({ page }) => {
+  await page.keyboard.press('Home');
+  await dragScale(page);
+
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Pause', exact: false }).first()).toBeVisible();
+  // Let the playhead get inside the clip, where there is something to split.
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Space');
+  await expect(scale(page)).toBeFocused();
+
+  const before = Number(await scale(page).inputValue());
+  await page.keyboard.press('ArrowRight');
+  expect(Number(await scale(page).inputValue())).toBeCloseTo(before + 0.01, 5);
+
+  await page.keyboard.press('s');
+  await expect(page.locator('[data-clip-id]')).toHaveCount(2);
 });

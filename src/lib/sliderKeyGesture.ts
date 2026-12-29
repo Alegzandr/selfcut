@@ -1,7 +1,7 @@
 import type { FocusEvent, KeyboardEvent } from 'react';
 
 /** The keys a native range input answers by changing its value. */
-const VALUE_KEYS = new Set([
+export const SLIDER_VALUE_KEYS: ReadonlySet<string> = new Set([
   'ArrowLeft',
   'ArrowRight',
   'ArrowUp',
@@ -23,12 +23,12 @@ const VALUE_KEYS = new Set([
 export function sliderKeyGesture(begin: () => void, end: () => void) {
   return {
     onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
-      if (!VALUE_KEYS.has(e.key)) return;
+      if (!SLIDER_VALUE_KEYS.has(e.key)) return;
       held.add(e.currentTarget);
       begin();
     },
     onKeyUp: (e: KeyboardEvent<HTMLInputElement>) => {
-      if (VALUE_KEYS.has(e.key) && held.delete(e.currentTarget)) end();
+      if (SLIDER_VALUE_KEYS.has(e.key) && held.delete(e.currentTarget)) end();
     },
     onBlur: (e: FocusEvent<HTMLInputElement>) => {
       if (held.delete(e.currentTarget)) end();
