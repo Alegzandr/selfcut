@@ -25,6 +25,7 @@ import { trackDisplayName } from './trackName';
 
 import { gainDb } from '../inspector/format';
 import { DB_STEP_FADER, faderToGainStepped, gainToFader } from '../lib/gain';
+import { sliderKeyGesture } from '../lib/sliderKeyGesture';
 import { useVolumeEntry } from '../ui/VolumeEntry';
 import { EFFECT_DRAG_MIME } from '../app/config';
 import { KEYFRAME_LANE_HEIGHT_PX, KEYFRAME_LANES_GAP_PX, lanesHeightPx, trackLanes } from './trackHeight';
@@ -133,6 +134,8 @@ export const TrackHeader = memo(function TrackHeader({ track, ordinal }: Props) 
       endGesture();
     },
   });
+
+  const keyGesture = sliderKeyGesture(beginGesture, endGesture);
 
   const openMenu = (x: number, y: number) =>
     openContextMenu(x, y, { kind: 'track', trackId: track.id });
@@ -403,8 +406,15 @@ export const TrackHeader = memo(function TrackHeader({ track, ordinal }: Props) 
                     setBadgeAt(null);
                     endGesture();
                   }}
-                  onPointerCancel={() => setBadgeAt(null)}
-                  onBlur={() => setBadgeAt(null)}
+                  onPointerCancel={() => {
+                    setBadgeAt(null);
+                    endGesture();
+                  }}
+                  {...keyGesture}
+                  onBlur={(e) => {
+                    setBadgeAt(null);
+                    keyGesture.onBlur(e);
+                  }}
                   onChange={(e) =>
                     updateTrack(track.id, { volume: faderToGainStepped(Number(e.target.value)) })
                   }
@@ -440,8 +450,15 @@ export const TrackHeader = memo(function TrackHeader({ track, ordinal }: Props) 
                     setBadgeAt(null);
                     endGesture();
                   }}
-                  onPointerCancel={() => setBadgeAt(null)}
-                  onBlur={() => setBadgeAt(null)}
+                  onPointerCancel={() => {
+                    setBadgeAt(null);
+                    endGesture();
+                  }}
+                  {...keyGesture}
+                  onBlur={(e) => {
+                    setBadgeAt(null);
+                    keyGesture.onBlur(e);
+                  }}
                   onChange={(e) => updateTrack(track.id, { opacity: Number(e.target.value) })}
                   onDoubleClick={() => {
                     beginGesture();

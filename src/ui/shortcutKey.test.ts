@@ -1,12 +1,13 @@
 import { describe, expect, it, beforeAll } from 'vitest';
 
 let shortcutKey: typeof import('./useEditorHotkeys').shortcutKey;
+let fieldKeepsKey: typeof import('./useEditorHotkeys').fieldKeepsKey;
 
 beforeAll(async () => {
   // The hook's module reaches the store, whose i18n touches `document` on load.
   const g = globalThis as { document?: unknown };
   g.document ??= { documentElement: {} };
-  ({ shortcutKey } = await import('./useEditorHotkeys'));
+  ({ shortcutKey, fieldKeepsKey } = await import('./useEditorHotkeys'));
 });
 
 describe('shortcutKey', () => {
@@ -29,5 +30,40 @@ describe('shortcutKey', () => {
     expect(shortcutKey({ key: ',', code: 'KeyM' })).toBe(',');
     expect(shortcutKey({ key: 'ArrowLeft', code: 'ArrowLeft' })).toBe('arrowleft');
     expect(shortcutKey({ key: 'é', code: 'Digit2' })).toBe('é');
+  });
+});
+
+describe('fieldKeepsKey', () => {
+  const press = (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}) => ({
+    key,
+    code: `Key${key.toUpperCase()}`,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...mods,
+  });
+  const field = (tagName: string, type?: string) => ({ tagName, type, isContentEditable: false });
+
+  it('lets undo and redo through a field that holds no text', () => {
+    for (const target of [field('INPUT', 'range'), field('INPUT', 'checkbox'), field('INPUT', 'color'), field('SELECT')]) {
+      expect(fieldKeepsKey(target, press('z', { ctrlKey: true }))).toBe(false);
+      expect(fieldKeepsKey(target, press('Z', { metaKey: true }))).toBe(false);
+      expect(fieldKeepsKey(target, press('y', { ctrlKey: true }))).toBe(false);
+      // Everything else stays with the control.
+      expect(fieldKeepsKey(target, press('z'))).toBe(true);
+      expect(fieldKeepsKey(target, press('ArrowLeft'))).toBe(true);
+    }
+  });
+
+  it('leaves a text field its own undo', () => {
+    const undo = press('z', { ctrlKey: true });
+    for (const target of [field('INPUT', 'text'), field('INPUT', 'number'), field('TEXTAREA')]) {
+      expect(fieldKeepsKey(target, undo)).toBe(true);
+    }
+    expect(fieldKeepsKey({ tagName: 'DIV', isContentEditable: true }, undo)).toBe(true);
+  });
+
+  it('keeps nothing outside a form field', () => {
+    expect(fieldKeepsKey(field('BUTTON', 'button'), press('s'))).toBe(false);
   });
 });

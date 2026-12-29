@@ -190,18 +190,32 @@ export function shortcutKey(e: Pick<KeyboardEvent, 'key' | 'code'>): string {
   return physical ? physical[1]!.toLowerCase() : key;
 }
 
+/** Input types with no text in them, hence no undo of their own to protect. */
+const TEXTLESS_INPUTS = new Set(['range', 'checkbox', 'radio', 'color', 'file', 'button']);
+
+/**
+ * Whether a focused form field keeps this key press for itself.
+ *
+ * A field takes every key, except undo and redo where there is no text to undo:
+ * a slider keeps the focus after a drag, and Ctrl+Z right after it has to take
+ * that drag back rather than do nothing.
+ */
+export function fieldKeepsKey(
+  target: Pick<HTMLElement, 'tagName' | 'isContentEditable'> & { type?: string },
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+): boolean {
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
+  if (target.tagName !== 'INPUT' && target.tagName !== 'SELECT') return false;
+  if (target.tagName === 'INPUT' && !TEXTLESS_INPUTS.has(target.type ?? 'text')) return true;
+  const key = shortcutKey(e);
+  return !((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y'));
+}
+
 export function useEditorHotkeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+      if (fieldKeepsKey(target, e)) return;
       const s = useStore.getState();
       const mod = e.ctrlKey || e.metaKey;
 
