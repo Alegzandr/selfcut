@@ -39,6 +39,8 @@ import { ShortcutsHelp } from "./ui/ShortcutsHelp";
 import { Preferences } from "./ui/Preferences";
 import { followPreferencesLink } from "./ui/preferencesTab";
 import { About } from "./ui/About";
+import { followReceiveLink } from "./receive/receive";
+import { ReceiveDialog } from "./ui/ReceiveDialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { ProjectLibrary } from "./ui/ProjectLibrary";
 import { confirmDiscardProject } from "./ui/projectActions";
@@ -140,6 +142,8 @@ export default function App() {
   }, [coarse]);
 
   useEffect(followPreferencesLink, []);
+  // A clip sent by Rollback, when that is what opened this page.
+  useEffect(() => followReceiveLink(supported ? importFiles : null), [supported, importFiles]);
 
   // The editor ships its own right-click menu, so the native one is suppressed
   // everywhere except text fields, where copy/paste/spellcheck stays useful.
@@ -211,6 +215,7 @@ export default function App() {
       <Preferences />
       <About />
       <ProjectLibrary />
+      <ReceiveDialog />
       <ConfirmDialog />
       <TrackSettingsSheet />
       {/* Mounted on touch too: the track header's "…" button opens this same

@@ -37,6 +37,12 @@ export type ImportOptions = {
    * Requires `placeOnTimeline`.
    */
   at?: { ms: number; trackId?: string };
+  /**
+   * Open the project the batch goes into. Called once, when a first file has
+   * proved readable and before it enters the library, so that a file that is
+   * not leaves the open project alone. Never called when none is.
+   */
+  into?: () => Promise<void>;
 };
 
 /**
@@ -92,6 +98,7 @@ export function useImport(): (files: Iterable<File>, opts?: ImportOptions) => Pr
     const failures: string[] = [];
     const warnings: string[] = [];
     const notices: string[] = [];
+    let into = opts.into;
     try {
       for (const file of list) {
         try {
@@ -109,7 +116,9 @@ export function useImport(): (files: Iterable<File>, opts?: ImportOptions) => Pr
           // in memory under it, survives the re-import. A file NOT in the
           // library falls through to a fresh asset and still finds its on-disk
           // caches, which key by the file rather than the id.
-          const existing = findExistingAsset(useStore.getState().assets, file);
+          // The library to look in is the one the file is going to, which is
+          // not open yet while `into` is still to be called.
+          const existing = into ? undefined : findExistingAsset(useStore.getState().assets, file);
           if (existing) {
             if (isDetached(existing)) await reconnectAsset(existing.id, file);
             else notices.push(t('library.alreadyImported', { name: file.name }));
@@ -123,6 +132,10 @@ export function useImport(): (files: Iterable<File>, opts?: ImportOptions) => Pr
             onRemuxProgress: (progress) => setImportStatus(remuxStatus(file.name, progress)),
             onStatus: setImportStatus,
           }).finally(() => setImportStatus(null));
+          if (into) {
+            await into();
+            into = undefined;
+          }
           // Library entry + timeline clips are one undo step: a Ctrl+Z right
           // after an import takes the whole file back out, card included.
           beginGesture();

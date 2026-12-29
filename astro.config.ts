@@ -9,6 +9,7 @@ import { onnxRuntime } from './integrations/onnxRuntime';
 import { sitemap } from './integrations/sitemap';
 import { COMPANION_PORTS } from './src/companion/protocol';
 import { ORIGIN } from './src/landing/langs';
+import { RECEIVE_PORTS } from './src/receive/link';
 
 // The site is served from the root of the custom domain. Set VITE_BASE to
 // build for a subpath instead.
@@ -18,6 +19,8 @@ const COMPANION_SOURCES = COMPANION_PORTS.flatMap((port) => [
   `http://127.0.0.1:${port}`,
   `ws://127.0.0.1:${port}`,
 ]).join(' ');
+
+const RECEIVE_SOURCES = RECEIVE_PORTS.map((port) => `http://127.0.0.1:${port}`).join(' ');
 
 export default defineConfig({
   site: ORIGIN,
@@ -63,8 +66,10 @@ export default defineConfig({
         // The loopback entries are the optional Local Companion: this computer,
         // on the three ports it may listen on (COMPANION_PORTS) and no other.
         // Allowed is not contacted: nothing goes there before someone asks to
-        // connect.
-        `connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co ${COMPANION_SOURCES}`,
+        // connect. The next three are Rollback, which hands a clip over on the
+        // port its link names (docs/receive-clip.md): nothing goes there without
+        // such a link.
+        `connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co ${COMPANION_SOURCES} ${RECEIVE_SOURCES}`,
         // The Companion is started by a `selfcut://` link opened in a hidden
         // frame. The scheme never loads a document, and no other frame is used.
         "frame-src 'self' selfcut:",

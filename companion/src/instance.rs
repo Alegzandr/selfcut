@@ -23,7 +23,7 @@ pub struct Instance {
 /// Held for as long as this process is the Companion. The system releases it,
 /// however the process ends.
 pub struct Lock {
-    _file: File,
+    file: File,
     record: PathBuf,
     holder: PathBuf,
 }
@@ -58,7 +58,7 @@ pub fn acquire(state_dir: &Path) -> io::Result<Option<Lock>> {
             let _ = std::fs::remove_file(&record);
             let holder = holder_file(state_dir);
             write_private(&holder, std::process::id().to_string().as_bytes())?;
-            Ok(Some(Lock { _file: file, record, holder }))
+            Ok(Some(Lock { file, record, holder }))
         }
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(err)) => Err(err),
@@ -89,6 +89,9 @@ impl Drop for Lock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.record);
         let _ = std::fs::remove_file(&self.holder);
+        // Closing the file is not enough at once: a child being started has a
+        // copy of it until its exec, and would keep the lock that long.
+        let _ = self.file.unlock();
     }
 }
 
@@ -115,5 +118,16 @@ mod tests {
         assert!(find(dir.path()).is_none());
         assert!(acquire(dir.path()).unwrap().is_some());
         assert!(!record(dir.path()).exists());
+    }
+
+    /// Between its fork and its exec, a child holds a copy of every open file.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_being_started_does_not_keep_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = acquire(dir.path()).unwrap().unwrap();
+        let _inherited = lock.file.try_clone().unwrap();
+        drop(lock);
+        assert!(!is_running(dir.path()));
     }
 }

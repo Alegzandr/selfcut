@@ -9,9 +9,9 @@ import { setTranscodedAudio } from '../media/mediaCache';
 // the ffmpeg runtime imports it dynamically, on first job.
 import { decodeCachedAudio } from '../media/transcodeAudio';
 import { isMissingSource } from './missingSource';
-import { sweepExportScratch } from './opfs';
+import { openReceivedFile, sweepExportScratch, sweepReceivedFiles } from './opfs';
 import { nextSaveDelay } from './saveSchedule';
-import { ASSETS_STORE, FILES_STORE, PROJECT_STORE, db, requestDone, txCommit, txDone } from './idb';
+import { ASSETS_STORE, FILES_STORE, PROJECT_STORE, SETTINGS_STORE, db, requestDone, txCommit, txDone } from './idb';
 import { loadTranscodedAudio, pruneTranscodedAudio } from './audioCache';
 import { pruneSubtitleCues } from './subtitleCache';
 import { mediaKeyOf, mediaKeyOfParts } from './mediaKey';
@@ -1271,16 +1271,52 @@ export async function deleteFolderLibrary(): Promise<void> {
   }
 }
 
-let started = false;
+/**
+ * Whether the database holds the bytes of a File put into it, tried with one
+ * byte. A private window keeps a reference instead, and the library would then
+ * lose a received clip along with the file it arrived in. Such a profile takes
+ * everything with it when it closes, so there is nothing to clean up either.
+ */
+async function databaseCopiesFiles(): Promise<boolean> {
+  const key = 'copyProbe';
+  try {
+    const d = await db();
+    const settings = (mode: IDBTransactionMode) => d.transaction(SETTINGS_STORE, mode);
+    const source = await openReceivedFile();
+    try {
+      await source.write(new Uint8Array(1));
+      const file = new File([await source.finish()], key);
+      const put = settings('readwrite');
+      put.objectStore(SETTINGS_STORE).put(file, key);
+      await txDone(put);
+    } finally {
+      await source.discard();
+    }
+    const kept: unknown = await requestDone(settings('readonly').objectStore(SETTINGS_STORE).get(key));
+    const copied = kept instanceof File && (await isFileReadable(kept));
+    const clean = settings('readwrite');
+    clean.objectStore(SETTINGS_STORE).delete(key);
+    await txDone(clean);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
+let starting: Promise<void> | null = null;
 
 /**
  * Restore the last session (if the editor is still pristine), then keep
- * IndexedDB in sync with the store. Call once at startup.
+ * IndexedDB in sync with the store. Runs once: every call gets the same
+ * promise, which settles when the restore can no longer replace what is open
+ * and every later change is being saved.
  */
-export async function initPersistence(): Promise<void> {
-  if (started) return;
-  started = true;
+export function initPersistence(): Promise<void> {
+  starting ??= start();
+  return starting;
+}
 
+async function start(): Promise<void> {
   // The library as the subscription below would have first seen it, had it
   // been installed at hydrate time.
   let hydratedAssets = useStore.getState().assets;
@@ -1352,6 +1388,8 @@ export async function initPersistence(): Promise<void> {
   // on purpose: the download reads from it long after the render is done (see
   // lib/opfs.ts). Startup is where it is finally safe to reclaim.
   void sweepExportScratch();
+  // Same for a clip another app handed over: the library has its own copy now.
+  void sweepReceivedFiles(databaseCopiesFiles);
   // Not awaited: it can prompt in some browsers, and nothing below depends on
   // the answer.
   void requestPersistentStorage();

@@ -24,11 +24,11 @@
  */
 export const SCRATCH_DIR = 'exports';
 
-async function scratchDir(): Promise<FileSystemDirectoryHandle | null> {
+async function scratchDir(dir: string = SCRATCH_DIR): Promise<FileSystemDirectoryHandle | null> {
   try {
     const root = await navigator.storage?.getDirectory?.();
     if (!root) return null;
-    return await root.getDirectoryHandle(SCRATCH_DIR, { create: true });
+    return await root.getDirectoryHandle(dir, { create: true });
   } catch {
     // No OPFS (older Safari), or storage denied in this context.
     return null;
@@ -129,7 +129,7 @@ export async function probeScratchRoom(
   }
 }
 
-function isQuotaError(err: unknown): boolean {
+export function isQuotaError(err: unknown): boolean {
   return !!err && (err as { name?: unknown }).name === 'QuotaExceededError';
 }
 
@@ -355,5 +355,93 @@ export async function discardExportScratch(name: string): Promise<void> {
       if (err instanceof Error && err.name === 'NotFoundError') return;
       await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
     }
+  }
+}
+
+/**
+ * Where a clip handed over by another app is written while it arrives. Apart
+ * from `exports`: its files follow another rule, see `sweepReceivedFiles`.
+ */
+const RECEIVED_DIR = 'received';
+
+/** A file being received: written as it arrives, then read like any other. */
+export interface ReceivedFile {
+  /** Where the room can be checked with `probeScratchRoom`. Null in memory. */
+  handle: FileSystemFileHandle | null;
+  write(chunk: Uint8Array<ArrayBuffer>): Promise<void>;
+  /** Everything has arrived. The bytes stay on disk for as long as the page. */
+  finish(): Promise<Blob>;
+  /** Give the room back, finished or not. */
+  discard(): Promise<void>;
+}
+
+/**
+ * Somewhere to put a file of up to a few gigabytes as it arrives.
+ *
+ * Private storage, or Blobs where there is none the page can write to: the
+ * browser may move those to disk by itself, and it is all that is left.
+ *
+ * The lock is held until the page goes away, not until the last write: the open
+ * project decodes from this very file, even once the library has its own copy.
+ */
+export async function openReceivedFile(): Promise<ReceivedFile> {
+  const dir = await scratchDir(RECEIVED_DIR);
+  if (dir) {
+    // Not the name the other app gave: it has no business in a path.
+    const name = crypto.randomUUID();
+    const release = await lockScratch(`${RECEIVED_DIR}/${name}`);
+    try {
+      const handle = await dir.getFileHandle(name, { create: true });
+      const writable = await handle.createWritable();
+      return {
+        handle,
+        write: (chunk) => writable.write(chunk),
+        finish: async () => {
+          await writable.close();
+          return handle.getFile();
+        },
+        discard: async () => {
+          await writable.abort().catch(() => undefined);
+          await dir.removeEntry(name).catch(() => undefined);
+          release();
+        },
+      };
+    } catch (err) {
+      await dir.removeEntry(name).catch(() => undefined);
+      release();
+      if (isQuotaError(err)) throw err;
+    }
+  }
+  let parts: Blob[] = [];
+  return {
+    handle: null,
+    write: async (chunk) => void parts.push(new Blob([chunk])),
+    finish: async () => new Blob(parts),
+    discard: async () => void (parts = []),
+  };
+}
+
+/**
+ * Delete the received files no page is using any more, at startup.
+ *
+ * No age rule here, unlike exports: nothing outside the page reads them, so the
+ * lock says it all. Without Web Locks nothing does, and they are left alone.
+ * They also stay where `libraryHasCopies` says no: see `databaseCopiesFiles`.
+ */
+export async function sweepReceivedFiles(libraryHasCopies: () => Promise<boolean>): Promise<void> {
+  if (!navigator.locks) return;
+  const dir = await scratchDir(RECEIVED_DIR);
+  if (!dir) return;
+  try {
+    const names: string[] = [];
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) names.push(name);
+    // Asked after the listing: a file is locked before it exists, so one that
+    // was listed and is in use is in here.
+    const locked = await lockedScratch();
+    const unused = names.filter((name) => !locked.has(`${RECEIVED_DIR}/${name}`));
+    if (unused.length === 0 || !(await libraryHasCopies())) return;
+    for (const name of unused) await dir.removeEntry(name).catch(() => undefined);
+  } catch {
+    /* best effort - a leftover costs disk, never correctness */
   }
 }

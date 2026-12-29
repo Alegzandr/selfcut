@@ -25,9 +25,9 @@ export async function refreshProjects(): Promise<void> {
 }
 
 /** Create a fresh empty project, switch to it, and persist it. Keeps the old one. */
-export async function createNewProject(): Promise<void> {
+export async function createNewProject(name?: string): Promise<void> {
   flushProjectSave();
-  const project = createEmptyProject();
+  const project = { ...createEmptyProject(), ...(name ? { name } : {}) };
   useStore.getState().hydrate(project, []); // sets currentProjectId, clears state
   await saveWholeProject();
   await refreshProjects();

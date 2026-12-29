@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../app/config';
+import { loopbackIsMixedContent, loopbackPermission, type LoopbackPermission } from '../lib/loopback';
 import { companionJson, connectionTo, credentials, retire, type Connection } from './connection';
 import {
   COMPANION_PORTS,
@@ -31,8 +32,6 @@ import {
  * first one must neither learn anything nor hide the Companion on the next. The
  * token is only ever sent to a `Proven` address.
  */
-
-export type LoopbackPermission = 'granted' | 'prompt' | 'denied' | 'unsupported';
 
 export interface AgentEdit {
   agent: AgentInfo;
@@ -606,24 +605,6 @@ export function createClient(deps: ClientDeps) {
 export type CompanionClient = ReturnType<typeof createClient>;
 
 /**
- * Whether a request to the loopback would go through, ask, or be refused.
- *
- * Chrome renamed the permission when it split "apps on this device" from "the
- * local network", and other browsers have neither name: `query` rejects an
- * unknown one. No name at all means no such question exists here.
- */
-async function loopbackPermission(): Promise<LoopbackPermission> {
-  for (const name of ['loopback-network', 'local-network-access']) {
-    try {
-      return (await navigator.permissions.query({ name: name as PermissionName })).state;
-    } catch {
-      /* not a permission this browser knows */
-    }
-  }
-  return 'unsupported';
-}
-
-/**
  * Hand a `selfcut://` link to the operating system.
  *
  * Through a hidden frame: a navigation of the page itself would run the
@@ -638,15 +619,6 @@ function openLink(url: string): void {
   document.body.append(frame);
   // Left in place long enough for the browser's own question to be answered.
   setTimeout(() => frame.remove(), LAUNCH_DEADLINE_MS);
-}
-
-/** Safari alone still treats http://127.0.0.1 as insecure from an https page. */
-function loopbackIsMixedContent(): boolean {
-  return (
-    location.protocol === 'https:' &&
-    /Safari\//.test(navigator.userAgent) &&
-    !/Chrom(e|ium)|CriOS|FxiOS|EdgiOS|Android/.test(navigator.userAgent)
-  );
 }
 
 function onFocus(cb: () => void): () => void {
