@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "Viñeta",
   "inspector.adjust.blur": "Desenfoque",
   "inspector.adjust.sharpen": "Nitidez",
+  "inspector.adjust.motionBlur": "Desenfoque de movimiento",
   "inspector.curves": "Curvas",
   "inspector.curves.hint": "Arrastra para añadir o mover · doble clic para quitar",
   "inspector.curves.master": "RGB (maestra)",

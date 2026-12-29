@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Cross2Icon, ResetIcon } from '@radix-ui/react-icons';
 import { useStore, getLanes } from '../store/store';
 import { AudioFxType, Track } from '../types';
-import { COLOR_PROPS, sampleChannel } from '../model';
+import { TRACK_COLOR_PROPS, sampleChannel } from '../model';
 import { PERCENT_ENTRY, SliderRow } from './SliderRow';
 import { COLOR_RANGES, formatColorValue } from './colorRanges';
 import { DEFAULT_FX_AMOUNT } from '../effects/catalog';
@@ -127,7 +127,7 @@ function TrackGrade({ track }: { track: Track }) {
           onChange={(v) => setTrackLutIntensity(track.id, v)}
         />
       )}
-      {COLOR_PROPS.map((prop) => {
+      {TRACK_COLOR_PROPS.map((prop) => {
         const { min, max } = COLOR_RANGES[prop];
         return (
           <SliderRow

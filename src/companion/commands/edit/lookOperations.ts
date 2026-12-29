@@ -448,6 +448,12 @@ const setColor = operation({
     vignette: fraction().optional(),
     blur: fraction().optional(),
     sharpen: fraction().optional(),
+    motionBlur: z
+      .number()
+      .min(0)
+      .max(2)
+      .optional()
+      .describe('Blur what moves, video clips only. 0.5 looks like a camera, 1 is strong.'),
     chroma_key: z
       .strictObject({
         color: hexColor().default(DEFAULT_KEY.color),
@@ -478,6 +484,9 @@ const setColor = operation({
       edit.picture(clip.id);
       if (clip.kind !== 'media' && clip.kind !== 'comp') {
         throw new CommandError('invalid_arguments', `Clip ${clip.id} is generated and is not graded. Set its colour instead.`);
+      }
+      if (args.motionBlur && edit.store.assets[clip.kind === 'media' ? clip.assetId : '']?.kind !== 'video') {
+        throw new CommandError('not_applicable', `Clip ${clip.id} is not footage: there is no movement to blur.`);
       }
       edit.patch(clip.id, () => {
         const next = structuredClone(clip);
@@ -520,6 +529,7 @@ export const KEYFRAME_RANGES: Record<KeyframeProp, { min: number; max: number }>
   vignette: { min: 0, max: 1 },
   blur: { min: 0, max: 1 },
   sharpen: { min: 0, max: 1 },
+  motionBlur: { min: 0, max: 2 },
 };
 const KEYFRAME_PROPS = Object.keys(KEYFRAME_RANGES) as [KeyframeProp, ...KeyframeProp[]];
 
@@ -729,7 +739,7 @@ const setTransition = operation({
 const applyEffect = operation({
   name: 'apply_effect',
   description:
-    'Apply a ready-made effect to clips, or to a whole track at once. Pictures: bw, warm, cool, vintage, vivid (looks, replacing the grade), blur, vignette, sharpen, punchIn, kenBurns. Sound: leveler, voice, bass, reverb, echo.',
+    'Apply a ready-made effect to clips, or to a whole track at once. Pictures: bw, warm, cool, vintage, vivid (looks, replacing the grade), blur, vignette, sharpen, motionBlur (video clips only), punchIn, kenBurns. Sound: leveler, voice, bass, reverb, echo.',
   fields: {
     effect: z.enum(EFFECTS.map((fx) => fx.id) as [string, ...string[]]),
     clip_ids: clipIds().optional(),

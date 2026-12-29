@@ -28,6 +28,7 @@ const RENDER_SPECS = [
   /companionCommands\.spec\.ts/,
   /export.*\.spec\.ts/,
   /memory\.spec\.ts/,
+  /motionBlur\.spec\.ts/,
   /perf\.spec\.ts/,
   /playbackEdit\.spec\.ts/,
   /previewCuts\.spec\.ts/,

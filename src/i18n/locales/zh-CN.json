@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "暗角",
   "inspector.adjust.blur": "模糊",
   "inspector.adjust.sharpen": "锐化",
+  "inspector.adjust.motionBlur": "动态模糊",
   "inspector.curves": "曲线",
   "inspector.curves.hint": "拖动可添加或移动 · 双击可删除",
   "inspector.curves.master": "RGB（主）",

@@ -16,6 +16,7 @@ export const COLOR_RANGES: Record<ColorProp, { min: number; max: number }> = {
   vignette: { min: 0, max: 1 },
   blur: { min: 0, max: 1 },
   sharpen: { min: 0, max: 1 },
+  motionBlur: { min: 0, max: 2 },
 };
 
 /** How a graded parameter reads: signed points either side of 0, or a percentage. */

@@ -732,9 +732,10 @@ export interface CompositeSource {
   /**
    * The decoded picture for a media clip at this time, or null when it is not
    * ready. `instance` tells apart two plays of the same clip through two comp
-   * clips of one composition (see `clipInstanceKey`).
+   * clips of one composition (see `clipInstanceKey`). `rate` is how fast the
+   * compositions around it play, 1 on the timeline itself.
    */
-  sample: (clip: Clip, timelineMs: number, instance: string) => DrawableFrame | null;
+  sample: (clip: Clip, timelineMs: number, instance: string, rate: number) => DrawableFrame | null;
   /** The lanes of a nested composition, or null when it has been deleted. */
   compTracks: (compId: string) => Track[] | null;
   /**
@@ -769,6 +770,7 @@ export function drawTracks(
   source: CompositeSource,
   depth = 0,
   path = '',
+  rate = 1,
 ): void {
   for (let t = tracks.length - 1; t >= 0; t--) {
     const track = tracks[t]!;
@@ -784,8 +786,8 @@ export function drawTracks(
       (target) => {
         forEachVisibleVideoClip(track, tMs, (clip, xfadeInMs) => {
           const sample = isCompClip(clip)
-            ? renderCompFrame(clip, tMs, outW, outH, source, depth, path)
-            : source.sample(clip, tMs, clipInstanceKey(path, clip));
+            ? renderCompFrame(clip, tMs, outW, outH, source, depth, path, rate)
+            : source.sample(clip, tMs, clipInstanceKey(path, clip), rate);
           drawClip(target, clip, outW, outH, tMs, alphaMul, xfadeInMs, sample);
         });
       },
@@ -816,6 +818,7 @@ function renderCompFrame(
   source: CompositeSource,
   depth: number,
   path: string,
+  rate: number,
 ): DrawableFrame | null {
   if (depth >= MAX_COMP_DEPTH) return null;
   const tracks = source.compTracks(clip.compId);
@@ -833,6 +836,7 @@ function renderCompFrame(
     source,
     depth + 1,
     clipInstanceKey(path, clip),
+    rate * clip.speed,
   );
   count('compLayers');
   endSpan('comp', started);
@@ -878,9 +882,10 @@ export function forEachActiveMediaClip(
   tracks: Track[],
   tMs: number,
   compTracks: (compId: string) => Track[] | null,
-  fn: (clip: Clip, atMs: number, instance: string) => void,
+  fn: (clip: Clip, atMs: number, instance: string, rate: number) => void,
   depth = 0,
   path = '',
+  rate = 1,
 ): void {
   if (depth >= MAX_COMP_DEPTH) return;
   for (const track of tracks) {
@@ -896,11 +901,12 @@ export function forEachActiveMediaClip(
             fn,
             depth + 1,
             clipInstanceKey(path, clip),
+            rate * clip.speed,
           );
         }
         return;
       }
-      if (clip.kind === 'media') fn(clip, tMs, clipInstanceKey(path, clip));
+      if (clip.kind === 'media') fn(clip, tMs, clipInstanceKey(path, clip), rate);
     });
   }
 }

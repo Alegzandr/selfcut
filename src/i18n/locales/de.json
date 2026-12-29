@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "Vignette",
   "inspector.adjust.blur": "Unschärfe",
   "inspector.adjust.sharpen": "Schärfe",
+  "inspector.adjust.motionBlur": "Bewegungsunschärfe",
   "inspector.curves": "Kurven",
   "inspector.curves.hint": "Ziehen zum Hinzufügen oder Verschieben · Doppelklick zum Entfernen",
   "inspector.curves.master": "RGB (Master)",

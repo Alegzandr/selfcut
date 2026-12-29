@@ -1,6 +1,9 @@
 import { MediaAsset } from '../types';
 import type { DrawableFrame } from '../media/stillImage';
 import type { FrameMessage, PreviewWorkerRequest, PreviewWorkerResponse } from './frameProtocol';
+import { sameShutter, type Shutter } from '../media/exposure';
+import { ExposedFrame } from './exposedFrame';
+import type { MotionQuality } from './motionBlur';
 import { reportCaughtError } from '../app/globalErrors';
 import { isHighBitDepth, transferKindFor } from '../media/frameSource';
 
@@ -11,6 +14,13 @@ import { isHighBitDepth, transferKindFor } from '../media/frameSource';
  * the WebCodecs decoder now run off the main thread: the proxy only ever
  * holds the latest transferred VideoFrame.
  */
+
+/** Give back every frame a message carries. */
+function closeFrames(msg: FrameMessage): void {
+  msg.frame.close();
+  msg.next?.close();
+  for (const { frame } of msg.exposure?.frames ?? []) frame.close();
+}
 
 let worker: Worker | null = null;
 /** Live proxies by cursor id, to route incoming frames. */
@@ -162,8 +172,7 @@ function ensureWorker(): Worker {
       // are ours to close, its failures are no longer anybody's business.
       if (worker !== spawned) {
         if (msg.type === 'frame') {
-          msg.frame.close();
-          msg.next?.close();
+          closeFrames(msg);
         }
         return;
       }
@@ -174,12 +183,11 @@ function ensureWorker(): Worker {
       }
       // A frame for a cursor disposed while the message was in flight must
       // still be closed, or its GPU memory lingers until GC - both halves of a
-      // blended pair.
+      // blended pair, every frame of an exposure.
       if (proxy) {
         proxy.receive(msg);
       } else {
-        msg.frame.close();
-        msg.next?.close();
+        closeFrames(msg);
       }
     };
     // An uncaught throw inside the worker. Without this handler the exception
@@ -358,6 +366,14 @@ class RemoteFrame implements DrawableFrame {
     }
   }
 
+  /** Another frame of the same source, laid out like this one. Not owned by it. */
+  sibling(frame: VideoFrame): RemoteFrame {
+    return new RemoteFrame(
+      { ...this.msg, frame, next: undefined, mix: undefined, exposure: undefined },
+      this.blendScratch,
+    );
+  }
+
   get displayWidth(): number {
     return this.msg.displayWidth;
   }
@@ -433,8 +449,7 @@ class RemoteFrame implements DrawableFrame {
   }
 
   close(): void {
-    this.msg.frame.close();
-    this.msg.next?.close();
+    closeFrames(this.msg);
   }
 }
 
@@ -470,6 +485,10 @@ export class FrameCursor {
   private lastSentSec = NaN;
   /** Whether the last request asked for a blend, so a worker restart re-asks for the same thing. */
   private lastBlend = false;
+  private lastShutter: Shutter | undefined;
+  /** The exposure the current frame is the middle of, while the clip has motion blur. */
+  private exposure: FrameMessage['exposure'];
+  private exposed: Partial<Record<MotionQuality, ExposedFrame>> = {};
   /**
    * Whether this cursor has ever decoded anything.
    *
@@ -501,15 +520,23 @@ export class FrameCursor {
     send({ type: 'create', cursorId: this.id, assetId: asset.id, file: asset.file });
   }
 
-  request(sourceSec: number, sequential: boolean, blend = false): void {
+  request(sourceSec: number, sequential: boolean, blend = false, shutter?: Shutter): void {
     if (this.disposed) return;
     // Paused on the same time with a frame already shown: nothing to ask for.
     // Safe across every recovery: a rebuilt cursor is re-asked `lastSentSec`
     // by `reopen` itself, so skipping the identical request here never leaves
     // the worker without one.
-    if (!sequential && this.current && sourceSec === this.lastSentSec) return;
+    if (
+      !sequential &&
+      this.current &&
+      sourceSec === this.lastSentSec &&
+      sameShutter(shutter, this.lastShutter)
+    ) {
+      return;
+    }
     this.lastSentSec = sourceSec;
     this.lastBlend = blend;
+    this.lastShutter = shutter;
     // A cursor that gave up (see `decodeFailed`) gets one more rebuild once it
     // has rested, on the next request - the rebuild re-asks this very time.
     if (this.gaveUpAt !== null && performance.now() - this.gaveUpAt >= CURSOR_RETRY_MS) {
@@ -519,7 +546,7 @@ export class FrameCursor {
       this.reopen();
       return;
     }
-    send({ type: 'request', cursorId: this.id, sourceSec, sequential, blend });
+    send({ type: 'request', cursorId: this.id, sourceSec, sequential, blend, shutter });
   }
 
   /**
@@ -533,9 +560,9 @@ export class FrameCursor {
    * tick would keep the worker decoding a frame nobody is showing yet, and would
    * fight the requests of the clip that is actually on screen.
    */
-  prewarm(sourceSec: number): void {
+  prewarm(sourceSec: number, shutter?: Shutter): void {
     if (this.disposed || Number.isFinite(this.lastSentSec)) return;
-    this.request(sourceSec, true);
+    this.request(sourceSec, true, false, shutter);
   }
 
   /**
@@ -554,6 +581,7 @@ export class FrameCursor {
         sourceSec: this.lastSentSec,
         sequential: false,
         blend: this.lastBlend,
+        shutter: this.lastShutter,
       });
     }
   }
@@ -561,12 +589,13 @@ export class FrameCursor {
   /** Routed by the shared worker message handler; not part of the public surface. */
   receive(msg: FrameMessage): void {
     if (this.disposed) {
-      msg.frame.close();
-      msg.next?.close();
+      closeFrames(msg);
       return;
     }
     this.current?.close();
     this.current = new RemoteFrame(msg, this.blendScratch);
+    this.exposure = msg.exposure;
+    this.exposed = {};
     // A picture arrived: whatever went wrong before is over, and the next
     // failure deserves the same full ladder of recovery this one got.
     this.produced = true;
@@ -613,8 +642,27 @@ export class FrameCursor {
     restartWorker(`preview decode failed after ${this.reopens} cursor rebuilds: ${detail}`);
   }
 
-  get sample(): DrawableFrame | null {
-    return this.current;
+  /**
+   * The picture to draw. `quality` only matters to a clip with motion blur: a
+   * draft that keeps up while playing, the export's own rendering once still,
+   * null for the frame as shot.
+   */
+  sampleAt(quality: MotionQuality | null): DrawableFrame | null {
+    const { current, exposure } = this;
+    if (!current || !exposure || !quality) return current;
+    return (this.exposed[quality] ??= new ExposedFrame(
+      {
+        frames: exposure.frames.map(({ frame, timestamp }) => ({
+          key: `${this.id}@${timestamp}`,
+          timestamp,
+          frame: current.sibling(frame),
+        })),
+        centerSec: exposure.centerSec,
+        halfSec: exposure.halfSec,
+        quality,
+      },
+      current,
+    ));
   }
 
   dispose(): void {

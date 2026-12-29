@@ -62,6 +62,11 @@ function paintsPicture(_clip: Clip, asset: MediaAsset | undefined): boolean {
   return !!asset && asset.kind !== 'audio';
 }
 
+/** Footage: the only thing that holds the movement a motion blur is made of. */
+function isFootage(clip: Clip, asset: MediaAsset | undefined): boolean {
+  return clip.kind === 'media' && asset?.kind === 'video';
+}
+
 /** A clip that carries sound. Mirrors the inspector's `hasAudio` gate. */
 function carriesAudio(_clip: Clip, asset: MediaAsset | undefined): boolean {
   return asset?.hasAudio ?? false;
@@ -73,8 +78,8 @@ export const DEFAULT_FX_AMOUNT = 0.5;
 /**
  * One-tap looks. Identical grades to the inspector's filter row, so applying
  * "Vintage" from the library and from the inspector land on the same values.
- * Blur and sharpening are carried over rather than reset: they read as focus,
- * not as a look.
+ * Blur, sharpening and motion blur are carried over rather than reset: they read
+ * as focus, not as a look.
  */
 const LOOKS: { id: string; color: ClipColor }[] = [
   { id: 'bw', color: { saturation: -1 } },
@@ -99,7 +104,12 @@ export const EFFECTS: EffectPreset[] = [
       labelKey: `inspector.filters.${look.id}` as ParseKeys,
       accepts: paintsPicture,
       patch: (clip) => ({
-        color: { ...look.color, blur: clip.color?.blur, sharpen: clip.color?.sharpen },
+        color: {
+          ...look.color,
+          blur: clip.color?.blur,
+          sharpen: clip.color?.sharpen,
+          motionBlur: clip.color?.motionBlur,
+        },
       }),
       trackPatch: (track) => ({
         color: { ...look.color, blur: track.color?.blur, sharpen: track.color?.sharpen },
@@ -116,6 +126,15 @@ export const EFFECTS: EffectPreset[] = [
       trackPatch: (track) => ({ color: { ...track.color, ...grade.color } }),
     }),
   ),
+  {
+    // A 180 degree shutter: the blur a camera would have recorded, so the value
+    // that is right with nothing to adjust. No track form, see `ClipColor`.
+    id: 'motionBlur',
+    group: 'video',
+    labelKey: 'inspector.adjust.motionBlur',
+    accepts: isFootage,
+    patch: (clip) => ({ color: { ...clip.color, motionBlur: 0.5 } }),
+  },
   {
     // The same push-in the P shortcut applies, reachable by drag.
     id: 'punchIn',
