@@ -39,9 +39,15 @@ L'installation ne concerne que votre compte et ne demande pas de mot de passe ad
 3. Le navigateur propose d'ouvrir SelfCut Companion. Acceptez.
 4. Il peut aussi demander si SelfCut peut accéder à votre réseau local, ou aux applications de cet appareil. Acceptez également, sinon les deux ne peuvent pas se parler.
 
-C'est à faire une fois par navigateur. Ensuite, SelfCut ouvre le Companion tout seul quand vous en avez besoin, pour un export en ProRes par exemple. Votre navigateur peut vous demander de confirmer la première fois.
+C'est à faire une fois par navigateur.
 
-Pour ne plus vous en servir, appuyez sur `ui:companion.disconnect`. Avec `ui:companion.forget`, ce navigateur perd aussi son accès, jusqu'à ce que vous le connectiez de nouveau.
+## L'ouverture et la fermeture
+
+Une fois connecté, le Companion s'ouvre avec SelfCut et se ferme tout seul environ 30 secondes après que vous avez quitté le dernier onglet de SelfCut. Si un export ou un agent travaille encore, il attend la fin.
+
+Votre navigateur demande une confirmation quand SelfCut l'ouvre. Cochez la case qui l'autorise toujours, et la question ne revient plus. Si le Companion ne s'ouvre pas trois fois de suite, SelfCut n'essaie plus, jusqu'à ce que vous vous reconnectiez ou qu'un export en ProRes en ait besoin.
+
+Pour ne plus vous en servir, appuyez sur `ui:companion.disconnect` : SelfCut ne l'ouvre plus. Avec `ui:companion.forget`, ce navigateur perd aussi son accès, jusqu'à ce que vous le connectiez de nouveau.
 
 ## Ce que montre le panneau
 
@@ -70,11 +76,11 @@ Le Companion n'a pas de fenêtre. C'est une icône près de l'horloge sous Windo
 | **Forget paired browsers** | Retire l'accès de tous les navigateurs. Chacun devra se reconnecter |
 | **Version, up to date** | Cliquez pour chercher une nouvelle version |
 | **Restart to update** | Une nouvelle version est prête. Cliquez pour y passer tout de suite, ou laissez faire : cela se fera tout seul plus tard |
-| **Quit** | Ferme le Companion. Il se rouvre quand SelfCut ou un agent en a besoin |
+| **Quit** | Ferme le Companion. Il se rouvre la prochaine fois que vous ouvrez SelfCut, ou quand un agent en a besoin |
 
 Si vous ne voyez pas l'icône sous Windows, cliquez sur la flèche près de l'horloge : Windows en range certaines à cet endroit. Sous Linux, certains bureaux comme GNOME ne l'affichent qu'avec une extension. Le Companion fonctionne sans elle.
 
-Il ne démarre pas avec votre ordinateur.
+Il ne démarre pas avec votre ordinateur. Si vous ou un agent l'avez ouvert et que SelfCut ne s'y est jamais connecté, il reste ouvert jusqu'à ce que vous le quittiez.
 
 ## Les mises à jour
 

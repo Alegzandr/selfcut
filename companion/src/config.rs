@@ -39,6 +39,9 @@ pub struct Config {
     pub browser_args: Vec<String>,
     pub tray: bool,
     pub install: bool,
+    /// Started again, after an update, while it was there for the editor. It
+    /// still closes with it.
+    pub for_editor: bool,
     pub engine_idle: Duration,
     /// How long `/v1/pair` waits for the link carrying the same code.
     pub pair_wait: Duration,
@@ -112,6 +115,7 @@ impl Config {
                 .unwrap_or_default(),
             tray: true,
             install: true,
+            for_editor: false,
             engine_idle: Duration::from_secs(5 * 60),
             pair_wait: Duration::from_secs(20),
             convert_stall: Duration::from_secs(2 * 60),
@@ -134,6 +138,7 @@ impl Config {
                 "--browser" => config.browser = Some(absolute(value()?)?),
                 "--no-tray" => config.tray = false,
                 "--no-install" => config.install = false,
+                "--for-editor" => config.for_editor = true,
                 "--allow-origin" => config.allow_origins.push(origin(&string(value()?)?)?),
                 "--app-url" => {
                     let url = string(value()?)?;
@@ -224,6 +229,9 @@ impl Config {
         if !self.install {
             args.push("--no-install".into());
         }
+        if self.for_editor {
+            args.push("--for-editor".into());
+        }
         args
     }
 
@@ -255,6 +263,7 @@ impl Config {
             browser_args: Vec::new(),
             tray: false,
             install: false,
+            for_editor: false,
             engine_idle: Duration::from_secs(5 * 60),
             pair_wait: Duration::from_millis(300),
             convert_stall: Duration::from_secs(2 * 60),
@@ -404,6 +413,8 @@ mod tests {
         // And survives being handed to another process.
         let (again, _) = Config::from_args(config.to_args()).unwrap();
         assert_eq!((again.roots, again.tray), (config.roots, false));
+        let (again, _) = parse(&["--for-editor"]).unwrap();
+        assert_eq!(again.to_args(), ["--for-editor"]);
     }
 
     #[test]

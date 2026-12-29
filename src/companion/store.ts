@@ -48,7 +48,7 @@ export interface CompanionState {
   failure: CompanionFailure | null;
   /** This browser holds a token: connecting needs no pairing. */
   paired: boolean;
-  /** Reconnect without being asked. Turned off by Disconnect, on by Connect. */
+  /** Open the app and reconnect without being asked. Turned off by Disconnect, on by Connect. */
   auto: boolean;
   access: AgentAccess;
   known: KnownCapabilities | null;
@@ -68,9 +68,11 @@ export interface CompanionRecord {
   access: AgentAccess;
   auto: boolean;
   known: KnownCapabilities | null;
+  /** Page loads in a row that opened the app and got no answer. */
+  misses: number;
 }
 
-const EMPTY: CompanionRecord = { token: null, access: 'edit', auto: true, known: null };
+const EMPTY: CompanionRecord = { token: null, access: 'edit', auto: true, known: null, misses: 0 };
 
 export function readRecord(): CompanionRecord {
   try {
@@ -82,6 +84,7 @@ export function readRecord(): CompanionRecord {
       access: stored.access === 'view' || stored.access === 'off' ? stored.access : 'edit',
       auto: stored.auto !== false,
       known: Array.isArray(stored.known?.formats) ? stored.known : null,
+      misses: Number.isInteger(stored.misses) ? stored.misses! : 0,
     };
   } catch {
     return EMPTY;

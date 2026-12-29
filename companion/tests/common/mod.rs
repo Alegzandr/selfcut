@@ -138,16 +138,7 @@ impl Companion {
         origin: &str,
         ticket: &str,
     ) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
-        let mut request =
-            format!("ws://127.0.0.1:{}/v1/ws", self.port).into_client_request().unwrap();
-        let headers = request.headers_mut();
-        headers.insert("origin", origin.parse().unwrap());
-        let protocols = format!("selfcut.v1, ticket.{ticket}");
-        headers.insert("sec-websocket-protocol", protocols.parse().unwrap());
-        let stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
-        let (socket, response) = tokio_tungstenite::client_async(request, stream).await?;
-        assert_eq!(response.headers()["sec-websocket-protocol"], "selfcut.v1");
-        Ok(Socket(socket))
+        open_socket(self.port, origin, ticket).await
     }
 
     /// Connected, greeted, and past the first message it is sent.
@@ -302,6 +293,34 @@ pub async fn pair(port: u16, secret: &str) -> String {
     let body = asks_to_pair(&code, port).to_string();
     let answer = send(port, "POST", "/v1/pair", &[("origin", EDITOR_ORIGIN)], body).await;
     answer.json()["token"].as_str().unwrap().to_owned()
+}
+
+async fn open_socket(
+    port: u16,
+    origin: &str,
+    ticket: &str,
+) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
+    let mut request = format!("ws://127.0.0.1:{port}/v1/ws").into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("origin", origin.parse().unwrap());
+    let protocols = format!("selfcut.v1, ticket.{ticket}");
+    headers.insert("sec-websocket-protocol", protocols.parse().unwrap());
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let (socket, response) = tokio_tungstenite::client_async(request, stream).await?;
+    assert_eq!(response.headers()["sec-websocket-protocol"], "selfcut.v1");
+    Ok(Socket(socket))
+}
+
+/// A tab of the editor, open until this is dropped.
+pub async fn connect_tab(port: u16, token: &str) -> Socket {
+    let bearer = format!("Bearer {token}");
+    let headers = [("origin", EDITOR_ORIGIN), ("authorization", &*bearer)];
+    let answer = send(port, "POST", "/v1/session", &headers, "{}").await;
+    let ticket = answer.json()["ticket"].as_str().unwrap().to_owned();
+    let mut socket = open_socket(port, EDITOR_ORIGIN, &ticket).await.unwrap();
+    socket.say(hello("tab")).await;
+    assert_eq!(socket.hear().await["type"], "agents");
+    socket
 }
 
 /// A file being sent for conversion, until this is dropped.

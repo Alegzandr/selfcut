@@ -170,6 +170,13 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
     };
 
     runtime.spawn(app.clone().housekeeping());
+    // A server without an icon was started by someone who wants it to stay.
+    if app.config.tray {
+        if app.config.for_editor {
+            app.visit.expect();
+        }
+        runtime.spawn(app.clone().leave_with_the_editor());
+    }
     if installed {
         let config = app.config.clone();
         runtime.spawn(async move {
@@ -203,7 +210,8 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
         let _ = tokio::time::timeout(Duration::from_secs(10), app.engine.shutdown()).await;
         app.encodes.abort_all().await;
     });
-    let config = app.config.clone();
+    let mut config = app.config.clone();
+    config.for_editor = app.visit.is_on();
     // Not waiting for connections that are still open: they are what ends. The
     // port goes with them, for the next one to have the same.
     runtime.shutdown_timeout(Duration::from_millis(500));

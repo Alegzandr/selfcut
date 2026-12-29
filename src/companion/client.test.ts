@@ -66,6 +66,7 @@ interface World {
   impostor: ((route: string, body: string) => Response | Promise<Response>) | null;
   permission: LoopbackPermission;
   mixedContent: boolean;
+  visible: boolean;
   onLink: (url: string) => void;
 }
 
@@ -151,12 +152,13 @@ async function load() {
       return () => focusListeners.delete(cb);
     },
     onStorage: () => {},
+    visible: () => world.visible,
     loopbackIsMixedContent: () => world.mixedContent,
   };
   return { store, client: createClient(deps), state: () => store.useCompanion.getState() };
 }
 
-const paired = { token: 'token-1', access: 'edit', auto: true, known: null } as const;
+const paired = { token: 'token-1', access: 'edit', auto: true, known: null, misses: 0 } as const;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -180,6 +182,7 @@ beforeEach(() => {
     impostor: null,
     permission: 'granted',
     mixedContent: false,
+    visible: true,
     onLink: () => {},
   };
   vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
@@ -311,15 +314,76 @@ describe('a browser that paired before', () => {
     expect(links).toEqual([]);
   });
 
-  it('neither prompts nor launches on load', async () => {
+  it('neither prompts nor launches on load while the browser has a question', async () => {
     world.permission = 'prompt';
     const { client, state } = await load();
     await client.resume();
     expect(requests).toEqual([]);
-    world.permission = 'granted';
-    await client.resume();
     expect(links).toEqual([]);
     expect(state()).toMatchObject({ phase: 'absent', failure: null });
+  });
+
+  it('opens the app along with the editor, and leaves it closed once quit', async () => {
+    world.onLink = () => void setTimeout(() => (world.running = true), 2_000);
+    const { client, state } = await load();
+    void client.resume();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(state().phase).toBe('launching');
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(state().phase).toBe('connected');
+
+    world.running = false;
+    sessions[0]!.onClose(1006);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    focusListeners.forEach((cb) => cb());
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(state().phase).toBe('absent');
+    expect(links).toEqual(['selfcut://launch']);
+  });
+
+  it('waits to be looked at before it opens the app', async () => {
+    world.visible = false;
+    const { client } = await load();
+    await client.resume();
+    expect(links).toEqual([]);
+    world.visible = true;
+    focusListeners.forEach((cb) => cb());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(links).toEqual(['selfcut://launch']);
+  });
+
+  it('opens nothing where the page could not reach it', async () => {
+    world.mixedContent = true;
+    const { client } = await load();
+    await client.resume();
+    expect(links).toEqual([]);
+  });
+
+  it('stops opening an app that never comes, until it connects again', async () => {
+    for (let visit = 1; visit <= 5; visit++) {
+      const { client, state } = await load();
+      const over = client.resume();
+      await vi.advanceTimersByTimeAsync(40_000);
+      await over;
+      expect(links).toHaveLength(Math.min(visit, 3));
+      expect(state()).toMatchObject({ phase: 'absent', failure: null, paired: true });
+    }
+    world.running = true;
+    await (await load()).client.resume();
+    world.running = false;
+    void (await load()).client.resume();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(links).toHaveLength(4);
+  });
+
+  it('lets a click take over from the opening under way', async () => {
+    const { client, state } = await load();
+    void client.resume();
+    await vi.advanceTimersByTimeAsync(100);
+    world.onLink = () => (world.running = true);
+    void client.connect();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state().phase).toBe('connected');
   });
 
   it('starts the app when something needs it', async () => {
@@ -469,6 +533,7 @@ describe('a browser that paired before', () => {
   });
 
   it('looks again when the page regains focus, not more than now and then', async () => {
+    remember({ ...paired, misses: 3 });
     const { client, state } = await load();
     await client.resume();
     const before = requests.length;
@@ -534,7 +599,7 @@ describe('another program on the first port', () => {
   });
 
   it('is nobody when it is alone, and costs no pairing', async () => {
-    remember(paired);
+    remember({ ...paired, misses: 3 });
     world.impostor = liar;
     const { client, state } = await load();
     await client.resume();
