@@ -5,6 +5,7 @@ import { BlendingModeIcon, Cross2Icon, Pencil1Icon, SpeakerLoudIcon } from '@rad
 import { useStore, getLanes } from '../store/store';
 import { gainDb } from '../inspector/format';
 import { DB_STEP_FADER, faderToGainStepped, gainToFader } from '../lib/gain';
+import { sliderKeyGesture } from '../lib/sliderKeyGesture';
 
 /**
  * The track's levels, on touch.
@@ -98,6 +99,7 @@ export function TrackSettingsSheet() {
                   onPointerDown={beginGesture}
                   onPointerUp={endGesture}
                   onPointerCancel={endGesture}
+                  {...sliderKeyGesture(beginGesture, endGesture)}
                   onChange={(e) =>
                     updateTrack(track.id, { volume: faderToGainStepped(Number(e.target.value)) })
                   }
@@ -128,6 +130,7 @@ export function TrackSettingsSheet() {
                     onPointerDown={beginGesture}
                     onPointerUp={endGesture}
                     onPointerCancel={endGesture}
+                    {...sliderKeyGesture(beginGesture, endGesture)}
                     onChange={(e) => updateTrack(track.id, { opacity: Number(e.target.value) })}
                     onDoubleClick={() => {
                       beginGesture();

@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { ComponentInstanceIcon } from '@radix-ui/react-icons';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store/store';
+import { sliderKeyGesture } from '../lib/sliderKeyGesture';
 import { decimalsForStep, seedDecimals, snapToStep } from './entryDecimals';
 
 /**
@@ -210,6 +211,8 @@ export function SliderRow({
             beginGesture();
           }}
           onPointerUp={endGesture}
+          onPointerCancel={endGesture}
+          {...sliderKeyGesture(beginGesture, endGesture)}
           onContextMenu={onContextMenu}
           onDoubleClick={reset}
           onChange={(e) => onChange(snapToStep(Number(e.target.value), min, step))}
