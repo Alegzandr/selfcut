@@ -123,7 +123,7 @@ If the message only says that the export failed, or that the browser refused to 
 
 ## The Companion does not connect
 
-First, check that it is installed: its icon shows next to the clock, or in the menu bar on a Mac.
+First, check that it is installed: open SelfCut Companion yourself, and its icon shows next to the clock, or in the menu bar on a Mac.
 
 - "`ui:companion.phase.blocked`": click the icon to the left of the address, open the site settings, and allow access to the local network or to apps on this device. Then press `ui:companion.retry`.
 - The browser no longer offers to open it: open SelfCut Companion yourself, like any other app, then press `ui:companion.connect` again.

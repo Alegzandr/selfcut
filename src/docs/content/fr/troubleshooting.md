@@ -123,7 +123,7 @@ Si le message dit seulement que l'export a échoué, ou que le navigateur a refu
 
 ## Le Companion ne se connecte pas
 
-Vérifiez d'abord qu'il est installé : son icône est près de l'horloge, ou dans la barre des menus sur un Mac.
+Vérifiez d'abord qu'il est installé : ouvrez vous-même SelfCut Companion, son icône est alors près de l'horloge, ou dans la barre des menus sur un Mac.
 
 - « `ui:companion.phase.blocked` » : cliquez sur l'icône à gauche de l'adresse, ouvrez les paramètres du site et autorisez l'accès au réseau local ou aux applications de cet appareil. Appuyez ensuite sur `ui:companion.retry`.
 - Le navigateur ne propose plus de l'ouvrir : ouvrez SelfCut Companion vous-même, comme une autre application, puis appuyez de nouveau sur `ui:companion.connect`.

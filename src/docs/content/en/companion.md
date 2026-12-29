@@ -39,9 +39,15 @@ The installation is for your account only and needs no administrator password.
 3. The browser asks whether to open SelfCut Companion. Accept.
 4. It may also ask whether SelfCut can reach your local network, or apps on this device. Accept that too, or the two cannot talk to each other.
 
-You do this once per browser. After that, SelfCut opens the Companion by itself when you need it, for a ProRes export for example. Your browser may ask you to confirm the first time.
+You do this once per browser.
 
-To stop using it, press `ui:companion.disconnect`. With `ui:companion.forget`, this browser also loses its access until you connect it again.
+## Opening and closing
+
+Once connected, the Companion opens with SelfCut and closes by itself about 30 seconds after you leave the last SelfCut tab. If an export or an agent is still at work, it waits for them.
+
+Your browser asks to confirm when SelfCut opens it. Tick the box that always allows it, and the question does not come back. If the Companion does not open three times in a row, SelfCut stops trying until you connect again or a ProRes export needs it.
+
+To stop using it, press `ui:companion.disconnect`: SelfCut no longer opens it. With `ui:companion.forget`, this browser also loses its access until you connect it again.
 
 ## What the panel shows
 
@@ -70,11 +76,11 @@ The Companion has no window. It is an icon next to the clock on Windows and Linu
 | **Forget paired browsers** | Withdraws the access of every browser. Each one has to connect again |
 | **Version, up to date** | Click to look for a new version |
 | **Restart to update** | A new version is ready. Click to switch to it now, or leave it: it happens by itself later |
-| **Quit** | Closes the Companion. It opens again when SelfCut or an agent needs it |
+| **Quit** | Closes the Companion. It opens again the next time you open SelfCut, or when an agent needs it |
 
 If you do not see the icon on Windows, click the arrow next to the clock: Windows hides some of them there. On Linux, some desktops such as GNOME only show it with an extension. The Companion works without it.
 
-It does not start with your computer.
+It does not start with your computer. If you or an agent opened it and SelfCut never connected to it, it stays until you quit it.
 
 ## Updates
 

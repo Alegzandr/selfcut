@@ -46,9 +46,17 @@ edit, a preview frame or a render is the same whoever asked for it.
 
 **Install** is silent: run from anywhere, the binary copies itself to the
 per-user application folder, registers `selfcut://`, starts from there. No
-administrator rights, no wizard. It does not start at login: the editor or an
-agent starts it when it is wanted. Over a running Companion that is exporting or
+administrator rights, no wizard. It does not start at login: the editor opens it
+as it loads, an agent when it first needs it. Over a running Companion that is exporting or
 converting, it waits up to a minute, then gives up and says so.
+
+**Closing.** It closes with the editor: 30 s after the last tab is gone, or 2
+minutes after a link when no tab came. It first waits for whatever else is there:
+an agent, the engine, a job. Started by hand or by an agent, it stays until a tab
+has been connected to it, or until it is told to quit. With `--no-tray` it always
+stays. When an update is waiting, it restarts into it instead, with
+`--for-editor`, so that the new version is watched as it starts, and closes in
+its turn.
 
 **Uninstall** removes the app, its registration and its private state, except
 the `backups` folder: those copies of projects exist nowhere else.
@@ -83,6 +91,14 @@ The editor **never** probes on its own for a visitor who has not opted in:
 browsers show a local-network permission prompt for it. It probes when the user
 asks to connect, and at load only when this browser is already paired and the
 permission is already granted.
+
+In that same case, a page that finds no Companion at load opens
+`selfcut://launch`, once, when it is visible. Quitting from the tray is therefore
+respected until the next load. After three loads in a row that got no answer (the
+app was removed, or the browser's question was refused) they stop doing it, until
+the next connection. Chrome and Edge let one such link through without a click
+since the last interaction with any page, and ask nothing when the user ticked
+"always allow".
 
 `selfcut://` links:
 

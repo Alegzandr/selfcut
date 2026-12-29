@@ -327,3 +327,63 @@ async fn a_bad_release_is_taken_back_and_not_tried_again() {
     assert!(state("update.json").contains("\"trial\":null"));
     assert!(machine.run(&["quit"]).status.success());
 }
+
+/// Started by the link of a page, as in life. Alone on its ports would be too
+/// much to ask, so it is found through its state folder.
+#[tokio::test]
+async fn it_closes_with_the_editor_and_not_before() {
+    let machine = Machine::new();
+    let opened = |args: &[&str]| {
+        let mut command = machine.program(env!("CARGO_BIN_EXE_selfcut-companion"));
+        command.args(args).env("SELFCUT_REHEARSAL", "http://127.0.0.1:9");
+        // No icon on the desktop of whoever runs this.
+        command.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        Running(command.spawn().unwrap())
+    };
+    let ended = |running: &mut Running| running.0.try_wait().unwrap();
+    let second = std::time::Duration::from_secs(1);
+
+    let mut running = opened(&["selfcut://launch"]);
+    eventually("it runs", || machine.instance().is_some()).await;
+    let port = machine.instance().unwrap()["port"].as_u64().unwrap() as u16;
+    let secret = machine.instance().unwrap()["secret"].as_str().unwrap().to_owned();
+    let page = common::pair(port, &secret).await;
+    let tab = common::connect_tab(port, &page).await;
+    // Past the 12 s a page gets to arrive, at a tenth of the real patience.
+    tokio::time::sleep(14 * second).await;
+    assert!(ended(&mut running).is_none(), "a tab is open");
+
+    // A reload.
+    drop(tab);
+    tokio::time::sleep(second).await;
+    let tab = common::connect_tab(port, &page).await;
+    tokio::time::sleep(4 * second).await;
+    assert!(ended(&mut running).is_none(), "the tab came back");
+
+    // An upload outlives its tab: that is work, and is not cut short here.
+    let upload = common::begin_upload(port, &page).await;
+    drop(tab);
+    tokio::time::sleep(4 * second).await;
+    assert!(ended(&mut running).is_none(), "something is still being sent");
+    drop(upload);
+    eventually("it closes", || ended(&mut running).is_some()).await;
+    assert!(ended(&mut running).unwrap().success());
+    assert!(machine.instance().is_none());
+
+    // Once a tab came, the time it had to arrive no longer holds anything back.
+    let mut running = opened(&["selfcut://launch"]);
+    eventually("it runs", || machine.instance().is_some()).await;
+    let port = machine.instance().unwrap()["port"].as_u64().unwrap() as u16;
+    drop(common::connect_tab(port, &page).await);
+    tokio::time::sleep(7 * second).await;
+    assert!(ended(&mut running).is_some(), "the tab left");
+
+    // Nobody came after all.
+    let mut running = opened(&["selfcut://launch"]);
+    eventually("it closes", || ended(&mut running).is_some()).await;
+
+    // By hand, or by an agent: it was not opened for the editor.
+    let mut running = opened(&[]);
+    tokio::time::sleep(14 * second).await;
+    assert!(ended(&mut running).is_none(), "it was not opened by a page");
+}

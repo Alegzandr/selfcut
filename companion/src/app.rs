@@ -2,13 +2,15 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::agent;
 use crate::auth::{Auth, Owner};
-use crate::config::{Config, VERSION};
+use crate::config::{Config, VERSION, patience};
 use crate::convert::Converts;
 use crate::encode::Encodes;
 use crate::engine::Engine;
@@ -42,6 +44,7 @@ pub struct Shared {
     pub converts: Converts,
     pub updates: Updates,
     pub presence: Presence,
+    pub visit: Visit,
     /// What an agent process has to present. New at every start.
     pub secret: String,
     exit: watch::Sender<Option<Exit>>,
@@ -82,6 +85,7 @@ impl App {
             agent: agent::State::default(),
             updates: Updates::default(),
             presence: Presence::default(),
+            visit: Visit::default(),
             exit: watch::channel(None).0,
             hub,
             files,
@@ -121,11 +125,16 @@ impl App {
         let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
         // Some systems normalize `selfcut://pair` to `selfcut://pair/`.
         match action.trim_end_matches('/').to_ascii_lowercase().as_str() {
-            "launch" => Ok(()),
+            "launch" => {
+                self.visit.expect();
+                Ok(())
+            }
             "pair" => {
                 let code = query.split('&').find_map(|pair| pair.strip_prefix("code="));
                 log!("pairing link received");
-                self.auth.expect_code(code.ok_or_else(bad)?)
+                self.auth.expect_code(code.ok_or_else(bad)?)?;
+                self.visit.expect();
+                Ok(())
             }
             _ => Err(bad()),
         }
@@ -180,6 +189,23 @@ impl App {
         }
     }
 
+    /// Ends the app once the editor it was there for is closed, and nobody else
+    /// is using it. One that no editor ever came to stays.
+    pub async fn leave_with_the_editor(self) {
+        loop {
+            tokio::time::sleep(patience(Duration::from_secs(1))).await;
+            if !self.is_idle() {
+                self.visit.extend();
+            } else if self.visit.is_over() {
+                // An update that waits for this moment is started now, while
+                // this version is there to watch it. It leaves in its turn.
+                let how = if self.updates.is_ready() { Exit::Restart } else { Exit::Quit };
+                log!("the editor is closed");
+                return self.exit(how);
+            }
+        }
+    }
+
     pub fn renders_dir(&self) -> PathBuf {
         let folder = &self.config.renders_dir;
         let _ = std::fs::create_dir_all(folder);
@@ -210,6 +236,51 @@ impl Drop for Present {
         if let Some(at) = present.iter().position(|owner| *owner == self.1) {
             present.swap_remove(at);
         }
+    }
+}
+
+/// How long the page behind a link gets to connect: the browser may first ask
+/// its own question about the local network.
+const ARRIVES: Duration = Duration::from_secs(120);
+/// How long after the last tab is gone. A reload, or a page that lost its
+/// connection for a moment, is back well before.
+const LEAVES: Duration = Duration::from_secs(30);
+
+/// Until when the app stays for the editor. `None` when it was not started for
+/// one and none came: it then stays until it is told to quit.
+#[derive(Clone, Default)]
+pub struct Visit(Arc<Mutex<Option<Instant>>>);
+
+impl Visit {
+    /// A page is on its way.
+    pub fn expect(&self) {
+        self.stay(ARRIVES);
+    }
+
+    /// The page is there: from now on only its leaving counts.
+    pub fn begin(&self) {
+        *lock(&self.0) = Some(Instant::now() + patience(LEAVES));
+    }
+
+    fn stay(&self, time: Duration) {
+        let until = Instant::now() + patience(time);
+        let mut known = lock(&self.0);
+        *known = Some(known.map_or(until, |at| at.max(until)));
+    }
+
+    /// Someone is still there.
+    fn extend(&self) {
+        if self.is_on() {
+            self.stay(LEAVES);
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        lock(&self.0).is_some()
+    }
+
+    fn is_over(&self) -> bool {
+        lock(&self.0).is_some_and(|at| Instant::now() >= at)
     }
 }
 

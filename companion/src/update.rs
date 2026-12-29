@@ -334,9 +334,14 @@ impl Updates {
         self.0.stage.subscribe()
     }
 
+    /// Installed, and waiting for a restart.
+    pub fn is_ready(&self) -> bool {
+        matches!(*self.0.stage.borrow(), Stage::Ready(_))
+    }
+
     /// The line in the menu: a check, or the restart it led to.
     pub fn clicked(&self, app: &App) {
-        if matches!(*self.0.stage.borrow(), Stage::Ready(_)) {
+        if self.is_ready() {
             app.exit(Exit::Restart);
         } else {
             self.0.now.notify_one();

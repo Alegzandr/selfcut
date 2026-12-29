@@ -291,12 +291,35 @@ test('a Companion that vanishes mid-render leaves the web formats', async ({ pag
   await expect(sheet.getByRole('button', { name: /^Export/ })).toBeEnabled();
 });
 
+test('opens the app along with the editor, and not after Disconnect', async ({ page }) => {
+  await openEditor(page);
+  await connect(page);
+  await expect(panel(page).getByText('It opens with SelfCut', { exact: false })).toBeVisible();
+  await companion.stop();
+  await page.reload();
+  await expect(indicator(page)).toHaveAccessibleName('Companion connected');
+  expect(links).toEqual(['selfcut://pair', 'selfcut://launch']);
+
+  await openPanel(page);
+  await panel(page).getByRole('button', { name: 'Disconnect' }).click();
+  await expect(panel(page).getByText('Not connected')).toBeVisible();
+  await companion.stop();
+  await openEditor(page);
+  await page.waitForTimeout(1_500);
+  expect(links).toEqual(['selfcut://pair', 'selfcut://launch']);
+});
+
 test('starts the app when a native export needs it', async ({ page }) => {
   await openEditor(page);
   await importFixture(page);
   await connect(page);
   await page.keyboard.press('Escape');
   await companion.stop();
+  // Closed for longer than the editor opens it by itself.
+  await page.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem('selfcut.companion')!) as object;
+    localStorage.setItem('selfcut.companion', JSON.stringify({ ...record, misses: 3 }));
+  });
   await page.reload();
   await expect(page.locator('[data-clip-id]')).toHaveCount(1);
   expect(links).toEqual(['selfcut://pair']);

@@ -188,6 +188,7 @@ function Connected() {
 
   return (
     <>
+      <p className="mt-3 text-2xs leading-relaxed text-zinc-400">{t('companion.along')}</p>
       <Rows>
         <Row label={t('companion.version')}>
           <Value>{version}</Value>

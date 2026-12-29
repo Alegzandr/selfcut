@@ -364,6 +364,9 @@ async fn talk(app: App, page: Page, mut socket: WebSocket) {
     let (id, mut outbox) = app.hub.attach(hello, page.credential);
     let owner = page.owner();
     let present = app.presence.enter(owner.clone());
+    if role == Role::Tab {
+        app.visit.begin();
+    }
     log!("page connected: {role:?}");
 
     let mut pings = tokio::time::interval(PING);

@@ -24,8 +24,9 @@ import {
  * Two kinds of attempt share the code below and must not be confused. One is
  * ASKED for (a button, a native export): it may open the app, may lead to a
  * permission prompt, and says how it ended. The other is QUIET (a page load, a
- * dropped connection, the tab coming back): it runs only where no prompt can
- * appear, opens nothing, and fails without a word.
+ * dropped connection, the tab coming back): it runs only where the browser has
+ * no question left about this device, and fails without a word. It opens the app
+ * once per page load at most, so that quitting it from its icon is respected.
  *
  * Whoever answers on a port is a stranger until it has proved otherwise (see
  * `proof.ts`), and all three are asked side by side: another program on the
@@ -65,6 +66,8 @@ export interface ClientDeps {
   onFocus(cb: () => void): () => void;
   /** Calls back when another tab wrote the pairing record. */
   onStorage(cb: () => void): void;
+  /** Whether the person is looking at this page. */
+  visible(): boolean;
   /** True where http loopback counts as mixed content on this page (Safari). */
   loopbackIsMixedContent(): boolean;
 }
@@ -92,6 +95,13 @@ const PAIR_TRIES_MS = [0, 5_000, 15_000, 35_000, 65_000];
 const RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, ...Array<number>(9).fill(60_000)];
 /** Least time between two looks for an app started behind the editor's back. */
 const FOCUS_PROBE_MS = 20_000;
+
+/**
+ * After as many page loads that opened the app for nothing, they stop trying: it
+ * was uninstalled, or the answer to the browser's question is no. Any connection
+ * starts the count again.
+ */
+const MAX_MISSES = 3;
 
 /** An attempt that was replaced or canceled: unwinds without touching the state. */
 class Superseded extends Error {}
@@ -147,6 +157,8 @@ export function createClient(deps: ClientDeps) {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retries = 0;
   let lastQuietProbe = 0;
+  /** This page load may still open the app by itself. */
+  let mayOpen = false;
 
   const alive = (id: number) => {
     if (id !== generation) throw new Superseded();
@@ -386,9 +398,11 @@ export function createClient(deps: ClientDeps) {
     if (ended) throw new Error('the session ended before it began');
     session = next;
     retries = 0;
+    mayOpen = false;
     listen();
     writeRecord({
       auto: true,
+      misses: 0,
       known: { ffmpeg: status.ffmpeg.available, formats: status.formats },
     });
     set({ phase: 'connected', failure: null, connection, status, agents: status.agents });
@@ -445,8 +459,22 @@ export function createClient(deps: ClientDeps) {
     deps.onFocus(() => {
       const s = get();
       if (!s.paired || !s.auto || s.phase !== 'absent' || running) return;
-      if (Date.now() - lastQuietProbe >= FOCUS_PROBE_MS) void start(false);
+      // A tab opened in the background is first looked at now.
+      if (mayOpen || Date.now() - lastQuietProbe >= FOCUS_PROBE_MS) void start(false);
     });
+  }
+
+  /** Open the app along with the editor. Null when it is not to be, or did not come. */
+  async function openAlong(id: number, secret: Secret): Promise<Look> {
+    const { auto, misses } = readRecord();
+    if (!mayOpen || !auto || misses >= MAX_MISSES) return null;
+    if (!deps.visible() || deps.loopbackIsMixedContent()) return null;
+    mayOpen = false;
+    set({ phase: 'launching', failure: null });
+    deps.openLink('selfcut://launch');
+    const look = await waitFor(id, secret);
+    if (!look) writeRecord({ misses: readRecord().misses + 1 });
+    return look;
   }
 
   /** One attempt, asked for or quiet. Never throws. */
@@ -474,6 +502,7 @@ export function createClient(deps: ClientDeps) {
           look = await waitFor(id, secret);
           if (!look) return await unreachable(id);
         }
+        if (!look) look = await openAlong(id, secret);
         if (look && look !== 'unknown') {
           if (look.hello.protocol !== COMPANION_PROTOCOL) throw new Incompatible();
           try {
@@ -536,6 +565,7 @@ export function createClient(deps: ClientDeps) {
     const promise = attempt(id, asked, mayPair).then((result) => {
       if (id !== generation) return result;
       running = null;
+      if (!result && !asked && get().phase === 'launching') set({ phase: 'absent' });
       if (!result && !asked && get().phase === 'lost') scheduleRetry();
       return result;
     });
@@ -545,6 +575,7 @@ export function createClient(deps: ClientDeps) {
 
   function stop(): void {
     generation++;
+    mayOpen = false;
     running = null;
     clearTimeout(retryTimer);
     const ending = session;
@@ -566,9 +597,10 @@ export function createClient(deps: ClientDeps) {
     ensure: () => start(true),
     cancel: stop,
 
-    /** On load: pick up a pairing made before. */
+    /** On load: pick up a pairing made before, and open the app if it is closed. */
     async resume(): Promise<void> {
       listen();
+      mayOpen = true;
       if (readRecord().auto) await start(false);
     },
 
@@ -640,6 +672,7 @@ export const companion: CompanionClient = createClient({
     return openSession({ ...options, onAgentEdit: showAgentEdit });
   },
   onFocus,
+  visible: () => document.visibilityState === 'visible',
   onStorage: (cb) =>
     window.addEventListener('storage', (e) => {
       // A null key is the whole storage being cleared.
