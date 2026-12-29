@@ -3,6 +3,9 @@ import { Clip } from '../types';
 import { FRAME_MATCH_EPSILON_SEC, advancesToNextFrame } from '../media/frameMatch';
 import { isHighBitDepth, transferKindFor } from '../media/frameSource';
 import type { DrawableFrame } from '../media/stillImage';
+import type { Shutter } from '../media/exposure';
+import { ExposureReader } from '../media/exposureReader';
+import { ExposedFrame } from '../preview/exposedFrame';
 
 /**
  * Two consecutive source frames cross-faded into one, so slow motion in the
@@ -108,6 +111,8 @@ function blendable(sample: VideoSample): boolean {
   return !isHighBitDepth(s.format, transferKindFor(s.colorSpace?.transfer));
 }
 
+let nextReaderId = 0;
+
 /**
  * Sequential frame reader for one clip.
  *
@@ -150,6 +155,11 @@ export class ClipReader {
     return this.scratch;
   };
 
+  /** Reader of the stretches carrying motion blur, which need several frames at once. */
+  private exposures: ExposureReader | null = null;
+  /** Names this reader's frames in the motion blur caches. */
+  private readonly id = `reader-${nextReaderId++}`;
+
   constructor(
     private readonly clip: Clip,
     private readonly openSink: (clip: Clip) => Promise<VideoSampleSink | null>,
@@ -160,15 +170,21 @@ export class ClipReader {
    *
    * With `blend`, the two frames bracketing the instant are cross-faded (see
    * `BlendedSample`); the caller sets it from `shouldBlendFrames`, so the
-   * render and the preview agree on when smoothing applies.
+   * render and the preview agree on when smoothing applies. With a `shutter`,
+   * the picture is the exposure around the instant instead (see `ExposedFrame`).
    */
-  async frameAt(sourceSec: number, blend = false): Promise<DrawableFrame | null> {
+  async frameAt(sourceSec: number, blend = false, shutter?: Shutter): Promise<DrawableFrame | null> {
     if (!this.opened) {
       this.opened = true;
       this.sink = await this.openSink(this.clip);
     }
     if (!this.sink) return null;
     const target = Math.max(0, sourceSec);
+    if (shutter) return this.exposedAt(this.sink, target, shutter);
+    if (this.exposures) {
+      await this.exposures.close();
+      this.exposures = null;
+    }
 
     // Source time normally advances with output time, but a reversed or ramped
     // speed can jump: restart the iterator rather than decode the gap.
@@ -227,8 +243,29 @@ export class ClipReader {
     return this.current;
   }
 
+  private async exposedAt(
+    sink: VideoSampleSink,
+    target: number,
+    shutter: Shutter,
+  ): Promise<DrawableFrame | null> {
+    // One decoder at a time: the amount can be keyframed up from zero mid-clip.
+    if (this.iterator) await this.stopIterator();
+    this.exposures ??= new ExposureReader(sink);
+    const exposure = await this.exposures.read(target, shutter);
+    if (!exposure) return null;
+    const { samples, main, centerSec, halfSec } = exposure;
+    const frames = samples.map((frame) => ({
+      key: `${this.id}@${frame.timestamp}`,
+      timestamp: frame.timestamp,
+      frame,
+    }));
+    return new ExposedFrame({ frames, centerSec, halfSec, quality: 'final' }, samples[main]!);
+  }
+
   /** Release the iterator and every frame it still holds. */
   async close(): Promise<void> {
+    await this.exposures?.close();
+    this.exposures = null;
     await this.stopIterator();
     if (this.scratch) {
       this.scratch.canvas.width = 0;

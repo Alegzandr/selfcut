@@ -1,6 +1,6 @@
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from 'mediabunny';
 import type { Clip, Project } from '../types';
-import { findComp, isTextClip, outputDimensions, shouldBlendFrames, timelineToSourceMs } from '../model';
+import { clipShutter, findComp, isTextClip, outputDimensions, shouldBlendFrames, timelineToSourceMs } from '../model';
 import { drawTracks, forEachActiveMediaClip, invalidateResampling } from '../preview/compositor';
 import { syncLuts } from '../preview/colorPass';
 import { loadFonts } from '../lib/fonts';
@@ -36,6 +36,8 @@ interface FrameDecode {
   instance: string;
   /** Timeline ms inside the composition holding the clip (its own local time). */
   atMs: number;
+  /** Speed of the compositions the clip is nested in. */
+  rate: number;
   sample: DrawableFrame | null;
 }
 
@@ -58,6 +60,11 @@ export interface FrameRendererOptions {
   height: number;
   /** Output frame rate; frame `i` renders timeline time `startMs + i/fps`. */
   fps: number;
+  /**
+   * Rate motion blur is exposed for, when `fps` is only a way of addressing
+   * instants (single frames rendered on demand). Defaults to `fps`.
+   */
+  exposureFps?: number;
   /** First timeline ms of the render (a region's in point, else 0). */
   startMs: number;
 }
@@ -226,8 +233,8 @@ export class FrameRenderer {
     // precomp cannot be awaited in the middle of it.
     const decodes = this.decodes;
     decodes.length = 0;
-    forEachActiveMediaClip(project.tracks, tMs, compTracks, (clip, atMs, instance) => {
-      decodes.push({ clip, instance, atMs, sample: null });
+    forEachActiveMediaClip(project.tracks, tMs, compTracks, (clip, atMs, instance, rate) => {
+      decodes.push({ clip, instance, atMs, rate, sample: null });
     });
 
     // Decoded concurrently: the readers are independent, so N stacked layers
@@ -235,7 +242,7 @@ export class FrameRenderer {
     const decodeStarted = span();
     await Promise.all(
       decodes.map(async (entry) => {
-        const { clip, instance, atMs } = entry;
+        const { clip, instance, atMs, rate } = entry;
         const still = this.stills.get(clip.assetId);
         if (still) {
           // A still is the same frame at every output time - nothing to decode.
@@ -250,6 +257,7 @@ export class FrameRenderer {
         entry.sample = await this.reader(clip, instance).frameAt(
           timelineToSourceMs(clip, atMs) / 1000,
           shouldBlendFrames(clip, atMs),
+          clipShutter(clip, atMs, this.opts.exposureFps ?? fps, rate),
         );
       }),
     );

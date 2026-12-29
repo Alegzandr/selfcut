@@ -1130,6 +1130,12 @@
                     "minimum": 0,
                     "maximum": 1
                   },
+                  "motionBlur": {
+                    "description": "Blur what moves, video clips only. 0.5 looks like a camera, 1 is strong.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 2
+                  },
                   "chroma_key": {
                     "description": "Make a colour transparent (green screen), showing the tracks below. {} keys pure green.",
                     "anyOf": [
@@ -1333,7 +1339,8 @@
                       "tint",
                       "vignette",
                       "blur",
-                      "sharpen"
+                      "sharpen",
+                      "motionBlur"
                     ]
                   },
                   "keyframes": {
@@ -1791,6 +1798,7 @@
                       "blur",
                       "vignette",
                       "sharpen",
+                      "motionBlur",
                       "punchIn",
                       "kenBurns",
                       "leveler",
@@ -1821,7 +1829,7 @@
                   "effect"
                 ],
                 "additionalProperties": false,
-                "description": "Apply a ready-made effect to clips, or to a whole track at once. Pictures: bw, warm, cool, vintage, vivid (looks, replacing the grade), blur, vignette, sharpen, punchIn, kenBurns. Sound: leveler, voice, bass, reverb, echo."
+                "description": "Apply a ready-made effect to clips, or to a whole track at once. Pictures: bw, warm, cool, vintage, vivid (looks, replacing the grade), blur, vignette, sharpen, motionBlur (video clips only), punchIn, kenBurns. Sound: leveler, voice, bass, reverb, echo."
               },
               {
                 "type": "object",

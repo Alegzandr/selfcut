@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "ビネット",
   "inspector.adjust.blur": "ぼかし",
   "inspector.adjust.sharpen": "シャープ",
+  "inspector.adjust.motionBlur": "モーションブラー",
   "inspector.curves": "カーブ",
   "inspector.curves.hint": "ドラッグで追加または移動 · ダブルクリックで削除",
   "inspector.curves.master": "RGB（マスター）",

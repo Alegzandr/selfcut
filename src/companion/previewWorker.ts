@@ -33,6 +33,7 @@ async function render(req: PreviewRequest): Promise<void> {
     width: req.width,
     height: req.height,
     fps: 1000,
+    exposureFps: req.project.fps,
     startMs: 0,
   });
   const encode = async (canvas: OffscreenCanvas, index: number) => {

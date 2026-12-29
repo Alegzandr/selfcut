@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ResetIcon } from '@radix-ui/react-icons';
 import { useStore } from '../../store/store';
 import { Channel, Clip, ColorProp, EaseId } from '../../types';
-import { COLOR_PROPS, EASE_IDS, keyframesOf, sampleChannel } from '../../model';
+import { COLOR_PROPS, TRACK_COLOR_PROPS, EASE_IDS, keyframesOf, sampleChannel } from '../../model';
 import { PERCENT_ENTRY, SliderRow, type KeyframeControl } from '../SliderRow';
 import { COLOR_RANGES, formatColorValue } from '../colorRanges';
 import { importLutFromDisk } from '../../ui/lutActions';
@@ -86,7 +86,8 @@ function LutRow({ clip }: { clip: Clip }) {
 
 /**
  * Colour grading ("Adjust"): brightness, contrast, saturation, white balance,
- * vignette and sharpening, run through the WebGL colour pass. Shown for video and
+ * vignette and sharpening, run through the WebGL colour pass, plus the two blurs
+ * that are drawn on their own. Shown for video and
  * image clips.
  *
  * Parameters only. The one-tap looks (B&W, Warm, Vintage…) that used to head
@@ -107,6 +108,9 @@ export function ColorSection({ clip }: { clip: Clip }) {
   const currentTimeMs = useStore((s) => s.currentTimeMs);
   const local = currentTimeMs - clip.timelineStartMs;
   const color = clip.color;
+  const isFootage = useStore((s) => clip.kind === 'media' && s.assets[clip.assetId]?.kind === 'video');
+  // A still or a composition has no neighbouring frames to read movement from.
+  const props = isFootage ? COLOR_PROPS : TRACK_COLOR_PROPS;
 
   const kf = (prop: ColorProp, propLabel: string): KeyframeControl => {
     const keys = keyframesOf(clip, prop);
@@ -145,7 +149,7 @@ export function ColorSection({ clip }: { clip: Clip }) {
         </button>
       </div>
       <LutRow clip={clip} />
-      {COLOR_PROPS.map((key) => {
+      {props.map((key) => {
         const { min, max } = COLOR_RANGES[key];
         const label = t(`inspector.adjust.${key}`);
         return (
@@ -159,7 +163,7 @@ export function ColorSection({ clip }: { clip: Clip }) {
             format={(v) => formatColorValue(min, v)}
             entry={PERCENT_ENTRY}
             // Identity for every graded parameter: no lift, no vignette, no blur,
-            // no sharpening.
+            // no sharpening, no motion blur.
             defaultValue={0}
             onChange={(v) => updateClipColorLive(clip.id, key, v, currentTimeMs)}
             keyframe={kf(key, label)}

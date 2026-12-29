@@ -96,6 +96,7 @@ const COLOR_PROPS = [
   'vignette',
   'blur',
   'sharpen',
+  'motionBlur',
 ] as const satisfies readonly (keyof ClipColor)[];
 
 /** The keyframable transform properties, likewise. */

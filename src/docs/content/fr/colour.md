@@ -19,11 +19,25 @@ Un bon ordre de travail :
 | `ui:inspector.adjust.vignette` | Assombrit les coins, pour attirer l'œil vers le centre |
 | `ui:inspector.adjust.blur` | Floute toute l'image, pour un fond derrière un texte |
 | `ui:inspector.adjust.sharpen` | Fait ressortir les détails. Un peu suffit, trop devient dur |
+| `ui:inspector.adjust.motionBlur` | Floute ce qui bouge et laisse le reste net, voir plus bas |
 
 - Pour comparer avec l'original, appuyez sur `key:ctrl+Z` puis `key:ctrl+shift+Z`.
 - `ui:inspector.reset` efface tous les réglages d'image du clip.
 - Votre écran peut vous tromper : les [scopes](../preview/#lire-les-scopes) mesurent l'image.
 - Chacun de ces réglages peut évoluer dans le temps avec des [images clés](../animation/).
+
+### Rendre un mouvement plus fluide
+
+Une vidéo filmée avec un obturateur rapide, ou capturée dans un jeu, paraît saccadée parce que chaque image est parfaitement nette. `ui:inspector.adjust.motionBlur` suit ce qui bouge d'une image à l'autre et ajoute le flou qu'une caméra aurait enregistré.
+
+- **50 %** ressemble à une caméra : partez de là. C'est aussi ce que règle l'effet du même nom. Au-delà de 100 %, le flou devient un style.
+- Ce qui ne bouge pas reste net : un texte incrusté dans la vidéo, un logo, l'interface d'un jeu.
+- Il ne s'applique qu'aux clips vidéo, et lit le mouvement dans les images filmées : un zoom ou un glissement ajouté dans SelfCut n'est pas flouté.
+- Sur un clip ralenti, il reconstruit aussi les images intermédiaires.
+
+Pendant la lecture, l'aperçu montre une version allégée. Mettez en pause pour voir l'image telle qu'elle sera exportée. **Le flou disparaît pendant la lecture ?** L'ordinateur ne suit pas : il est toujours là en pause, et dans l'export. L'export prend plus de temps avec ce réglage.
+
+**Le contour d'un objet paraît déchiré ?** Le mouvement est trop rapide ou trop répétitif pour être suivi, comme une clôture qui défile. Baissez le réglage sur ce plan, ou découpez le clip autour.
 
 Pour ne corriger qu'une partie de l'image, un ciel ou un visage, voyez [Régler une partie de l'image](../areas-animation/#régler-une-partie-de-limage).
 

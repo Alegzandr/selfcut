@@ -20,6 +20,7 @@ Un effet n'est rien d'autre que des réglages remplis pour vous. Vous les retrou
 | --- | --- |
 | `ui:inspector.filters.bw` `ui:inspector.filters.warm` `ui:inspector.filters.cool` `ui:inspector.filters.vintage` `ui:inspector.filters.vivid` | Les [réglages de couleur](../colour/) |
 | `ui:inspector.adjust.vignette` `ui:inspector.adjust.blur` `ui:inspector.adjust.sharpen` | Le curseur du même nom |
+| `ui:inspector.adjust.motionBlur` | Le curseur du même nom, sur les [clips vidéo seulement](../colour/#rendre-un-mouvement-plus-fluide) |
 | `ui:menu.clip.punchIn` | Un [zoom sur la coupe](../picture/#zoomer-sur-une-coupe) |
 | `ui:inspector.zoomAnim` | Un lent mouvement avant ou arrière |
 

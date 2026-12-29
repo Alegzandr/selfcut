@@ -384,7 +384,8 @@ export type ColorProp =
   | 'tint'
   | 'vignette'
   | 'blur'
-  | 'sharpen';
+  | 'sharpen'
+  | 'motionBlur';
 
 /**
  * Any property a keyframe can sit on. The two unions do not overlap, so a flat
@@ -464,6 +465,14 @@ export interface ClipColor {
    * lens already resolved, it does not recover detail a `blur` threw away.
    */
   sharpen?: Channel;
+  /**
+   * Motion blur, as the share of a frame interval the shutter would have stayed
+   * open: 0.5 is a camera's usual 180° shutter, 1 a shutter that never closes,
+   * and up to 2 for effect. Rebuilt from the movement between the frames of the
+   * footage (`src/preview/motionBlur.ts`), so it exists on video clips only: a
+   * still has no movement to read, and a lane has no frames of its own.
+   */
+  motionBlur?: Channel;
   /**
    * Per-channel tone curves, applied in the WebGL pass AFTER the numeric
    * adjustments above. Absent/identity = the frame passes through. Not

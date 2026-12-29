@@ -6,6 +6,8 @@ import {
   VideoSampleSink,
 } from 'mediabunny';
 import { FRAME_MATCH_EPSILON_SEC, advancesToNextFrame } from '../media/frameMatch';
+import { sameShutter, type Shutter } from '../media/exposure';
+import { ExposureReader } from '../media/exposureReader';
 import type { PreviewWorkerRequest, PreviewWorkerResponse } from './frameProtocol';
 
 /**
@@ -92,6 +94,12 @@ async function createSink(input: Input): Promise<VideoSampleSink | null> {
  */
 const FETCH_STALL_MS = 10_000;
 
+/** What `toVideoFrame` drops and the main thread needs to lay the frame out. */
+function geometry(sample: VideoSample) {
+  const { rotation, displayWidth, displayHeight, squarePixelWidth, squarePixelHeight } = sample;
+  return { rotation, displayWidth, displayHeight, squarePixelWidth, squarePixelHeight };
+}
+
 /**
  * Worker-side clone of the old main-thread FrameCursor: coalesced requests
  * (a decode in flight keeps only the latest asked time), sequential iterator
@@ -103,7 +111,15 @@ class WorkerCursor {
   private sinkPromise: Promise<VideoSampleSink | null>;
   private current: VideoSample | null = null;
   private busy = false;
-  private pending: { sourceSec: number; sequential: boolean; blend: boolean } | null = null;
+  private pending: {
+    sourceSec: number;
+    sequential: boolean;
+    blend: boolean;
+    shutter?: Shutter;
+  } | null = null;
+  /** Reader of the frames an exposure needs, while the clip carries motion blur. */
+  private exposures: ExposureReader | null = null;
+  private lastShutter: Shutter | undefined;
   private disposed = false;
   /**
    * The fetch in flight was declared stalled by the watchdog. Final: the main
@@ -136,19 +152,27 @@ class WorkerCursor {
     this.sinkPromise = createSink(input);
   }
 
-  request(sourceSec: number, sequential: boolean, blend = false): void {
+  request(sourceSec: number, sequential: boolean, blend = false, shutter?: Shutter): void {
     // While blending, the same pair of frames answers several consecutive
     // instants with a different weight each time, so an identical `sourceSec`
     // is the only request that can be skipped.
     // A stalled cursor answers nothing more: its replacement is on its way.
     if (this.stalled || this.disposed) return;
-    if (!sequential && !this.busy && this.current && sourceSec === this.lastSec) return;
+    if (
+      !sequential &&
+      !this.busy &&
+      (this.current || this.exposures) &&
+      sourceSec === this.lastSec &&
+      sameShutter(shutter, this.lastShutter)
+    ) {
+      return;
+    }
     if (this.busy) {
-      this.pending = { sourceSec, sequential, blend };
+      this.pending = { sourceSec, sequential, blend, shutter };
       return;
     }
     this.busy = true;
-    void this.fetch(Math.max(0, sourceSec), sequential, blend);
+    void this.fetch(Math.max(0, sourceSec), sequential, blend, shutter);
   }
 
   /**
@@ -185,11 +209,7 @@ class WorkerCursor {
         frame,
         next,
         mix,
-        rotation: this.current.rotation,
-        displayWidth: this.current.displayWidth,
-        displayHeight: this.current.displayHeight,
-        squarePixelWidth: this.current.squarePixelWidth,
-        squarePixelHeight: this.current.squarePixelHeight,
+        ...geometry(this.current),
       },
       transfer,
     );
@@ -227,12 +247,21 @@ class WorkerCursor {
     });
   }
 
-  private async fetch(sourceSec: number, sequential: boolean, blend: boolean): Promise<void> {
+  private async fetch(
+    sourceSec: number,
+    sequential: boolean,
+    blend: boolean,
+    shutter: Shutter | undefined,
+  ): Promise<void> {
     this.kick();
     try {
       const sink = await this.sinkPromise;
       if (sink && !this.disposed) {
-        if (sequential) await this.fetchSequential(sink, sourceSec, blend);
+        // One iterator at a time, hence one decoder: the two readers hand over.
+        if (!shutter && this.exposures) await this.stopExposures();
+        this.lastShutter = shutter;
+        if (shutter) await this.fetchExposure(sink, sourceSec, shutter);
+        else if (sequential) await this.fetchSequential(sink, sourceSec, blend);
         else await this.fetchSeek(sink, sourceSec, blend);
       }
     } catch (err) {
@@ -258,9 +287,33 @@ class WorkerCursor {
       } else if (this.pending) {
         const next = this.pending;
         this.pending = null;
-        this.request(next.sourceSec, next.sequential, next.blend);
+        this.request(next.sourceSec, next.sequential, next.blend, next.shutter);
       }
     }
+  }
+
+  private async fetchExposure(sink: VideoSampleSink, sourceSec: number, shutter: Shutter): Promise<void> {
+    if (this.iterator) await this.stopIterator();
+    this.current?.close();
+    this.current = null;
+    this.exposures ??= new ExposureReader(sink, () => this.kick());
+    const exposure = await this.exposures.read(sourceSec, shutter);
+    this.lastSec = sourceSec;
+    if (!exposure || this.disposed || this.stalled) return;
+    const { samples, main, centerSec, halfSec } = exposure;
+    const shot = samples[main]!;
+    const frame = shot.toVideoFrame();
+    const frames = samples.map((s) => ({ frame: s.toVideoFrame(), timestamp: s.timestamp }));
+    post(
+      { type: 'frame', cursorId: this.cursorId, frame, exposure: { frames, centerSec, halfSec }, ...geometry(shot) },
+      [frame, ...frames.map((f) => f.frame)],
+    );
+  }
+
+  private async stopExposures(): Promise<void> {
+    const reader = this.exposures;
+    this.exposures = null;
+    await reader?.close();
   }
 
   private async fetchSeek(sink: VideoSampleSink, sourceSec: number, blend: boolean): Promise<void> {
@@ -376,6 +429,7 @@ class WorkerCursor {
     if (this.released) return;
     this.released = true;
     void this.stopIterator();
+    void this.stopExposures();
     this.current?.close();
     this.current = null;
     releaseInput(this.assetId, this.input);
@@ -409,7 +463,7 @@ self.onmessage = (event: MessageEvent<PreviewWorkerRequest>) => {
     cursors.get(msg.cursorId)?.dispose();
     cursors.set(msg.cursorId, new WorkerCursor(msg.cursorId, msg.assetId, acquireInput(msg.assetId, msg.file)));
   } else if (msg.type === 'request') {
-    cursors.get(msg.cursorId)?.request(msg.sourceSec, msg.sequential, msg.blend);
+    cursors.get(msg.cursorId)?.request(msg.sourceSec, msg.sequential, msg.blend, msg.shutter);
   } else if (msg.type === 'dispose') {
     cursors.get(msg.cursorId)?.dispose();
     cursors.delete(msg.cursorId);

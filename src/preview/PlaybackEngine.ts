@@ -2,6 +2,7 @@ import { useStore, EditorState } from '../store/store';
 import { Clip, MediaAsset, MediaClip, Project, Track } from '../types';
 import {
   clipEndMs,
+  clipShutter,
   compDurationMs,
   compTimeAt,
   hasVelocity,
@@ -14,6 +15,7 @@ import {
   isTrackAudible,
   tracksOf,
   outputDimensions,
+  timelineFps,
   timelineToSourceMs,
 } from '../model';
 import { loadFonts, onFontLoaded } from '../lib/fonts';
@@ -21,6 +23,7 @@ import { FRAME_MS, PREVIEW_RESOLUTION_SCALE } from '../app/config';
 import { getStillFrame, peekAudioRange, prefetchAudioRange } from '../media/mediaCache';
 import type { DrawableFrame } from '../media/stillImage';
 import { FrameCursor } from './FrameCursor';
+import type { MotionQuality } from './motionBlur';
 import { frameBytes, maxLiveCursors, selectCursorEvictions } from './cursorPool';
 import {
   drawTracks,
@@ -52,6 +55,14 @@ function ensureProjectFonts(project: Project): void {
  * it settles). Matches Premiere's "Paused Resolution = Full".
  */
 const PREVIEW_PAUSE_SETTLE_MS = 140;
+
+/**
+ * Motion blur is the one effect a machine may be unable to play. Past this
+ * average gap between two pictures, for as many of them, playback goes on with
+ * the frames as shot, and the blur is back as soon as it stops.
+ */
+const BLUR_LATE_GAP_MS = 80;
+const BLUR_LATE_FRAMES = 8;
 
 /**
  * Step of the paused render scale between the playback rung and full size.
@@ -305,6 +316,14 @@ export class PlaybackEngine {
    */
   private cssWidth = 0;
   private resizeObserver: ResizeObserver | null = null;
+
+  /** How clips with motion blur are rendered right now; null shows them as shot. */
+  private blurQuality: MotionQuality | null = 'final';
+  /** Whether the last paint held any motion blur, when, and how late such paints run. */
+  private blurDrawn = false;
+  private lastBlurAt = 0;
+  private blurGapMs = 0;
+  private blurFrames = 0;
 
   /** Render scale the last painted frame used - a rung change alone forces a repaint. */
   private lastRenderScale = 0;
@@ -942,6 +961,7 @@ export class PlaybackEngine {
         : rung;
 
     this.schedulePrerolls(state, t, now);
+    const blurQuality = this.pickBlurQuality(now);
 
     // Still waiting on the first frame of a clip that is on screen: ask again.
     // Paused, nothing else will - the request that would have brought the
@@ -957,7 +977,8 @@ export class PlaybackEngine {
     }
 
     // Repaint on a new frame, an edit, OR a resolution change (same frame, new rung).
-    if (this.videoDirty || t !== this.lastDrawnMs || renderScale !== this.lastRenderScale) {
+    if (this.videoDirty || t !== this.lastDrawnMs || renderScale !== this.lastRenderScale ||
+      (this.blurDrawn && blurQuality !== this.blurQuality)) {
       if (perfEnabled() && this.wasPlaying && this.lastDrawnMs >= 0) {
         // Audio is the clock, so a frame the renderer could not keep up with is
         // simply never drawn. Counting the frames the timeline skipped over is
@@ -975,6 +996,8 @@ export class PlaybackEngine {
       this.videoDirty = false;
       this.lastDrawnMs = t;
       this.lastRenderScale = renderScale;
+      this.blurQuality = blurQuality;
+      this.blurDrawn = false;
       // A single bad frame must never kill the preview loop.
       const drawStarted = span();
       try {
@@ -1039,7 +1062,8 @@ export class PlaybackEngine {
     this.awaitingFrame = false;
     drawTracks(this.ctx, tracksOf(state.project, state.activeCompId), tMs, w, h, {
       compTracks: (compId) => compLanes(state, compId),
-      sample: (clip, atMs) => this.sampleFor(state, clip, atMs, liveClipIds),
+      sample: (clip, atMs, _instance, rate) =>
+        this.sampleFor(state, clip, atMs, liveClipIds, rate),
       pixelScale: w / width,
     });
 
@@ -1068,6 +1092,7 @@ export class PlaybackEngine {
     clip: Clip,
     tMs: number,
     live: Set<string>,
+    rate: number,
   ): DrawableFrame | null {
     if (clip.kind !== 'media') return null;
     const asset = state.assets[clip.assetId];
@@ -1086,6 +1111,8 @@ export class PlaybackEngine {
     }
     this.cursors.set(clip.id, cursor);
     live.add(clip.id);
+    const shutter = clipShutter(clip, tMs, timelineFps(state.project, state.assets), rate);
+    if (shutter) this.blurDrawn = true;
     cursor.request(
       timelineToSourceMs(clip, tMs) / 1000,
       // Sequential decoding is a reader walking forward. Backwards, every frame
@@ -1094,8 +1121,9 @@ export class PlaybackEngine {
       // without the iterator churn.
       this.wasPlaying && this.rate > 0,
       shouldBlendFrames(clip, tMs),
+      shutter,
     );
-    const sample = cursor.sample;
+    const sample = cursor.sampleAt(this.blurQuality);
     if (!sample) {
       this.awaitingFrame = true;
       return null;
@@ -1108,6 +1136,28 @@ export class PlaybackEngine {
       frameBytes(sample.displayWidth, sample.displayHeight),
     );
     return sample;
+  }
+
+  /**
+   * Draft while the picture is moving, the export's own rendering once it rests,
+   * and no blur at all for the rest of a playback this machine cannot keep up.
+   */
+  private pickBlurQuality(now: number): MotionQuality | null {
+    if (!this.wasPlaying) {
+      this.blurFrames = 0;
+      this.blurGapMs = 0;
+      return now - this.lastFrameChangeAt > PREVIEW_PAUSE_SETTLE_MS ? 'final' : 'draft';
+    }
+    if (this.blurQuality === null) return null;
+    if (this.blurDrawn) {
+      const gap = now - this.lastBlurAt;
+      this.blurFrames++;
+      // The first gaps hold the seek and the shader compilation, not the cost.
+      if (this.blurFrames > 3) this.blurGapMs += (Math.min(gap, 500) - this.blurGapMs) / 6;
+      if (this.blurFrames > BLUR_LATE_FRAMES && this.blurGapMs > BLUR_LATE_GAP_MS) return null;
+    }
+    this.lastBlurAt = now;
+    return 'draft';
   }
 
   /**
@@ -1214,7 +1264,10 @@ export class PlaybackEngine {
         // cursor is the youngest entry once, and `live` keeps it safe after.
         this.cursors.set(clip.id, cursor);
       }
-      cursor.prewarm(timelineToSourceMs(clip, clip.timelineStartMs) / 1000);
+      cursor.prewarm(
+        timelineToSourceMs(clip, clip.timelineStartMs) / 1000,
+        clipShutter(clip, clip.timelineStartMs, timelineFps(state.project, state.assets)),
+      );
     }
   }
 
@@ -1270,7 +1323,7 @@ export class PlaybackEngine {
       tracksOf(state.project, state.activeCompId),
       timelineMs,
       (compId) => compLanes(state, compId),
-      (clip, atMs) => {
+      (clip, atMs, _instance, rate) => {
         const asset = state.assets[clip.assetId];
         // A still is a bitmap in a per-asset cache, not a decoder: nothing to park.
         if (!asset || asset.kind === 'image') return;
@@ -1289,7 +1342,10 @@ export class PlaybackEngine {
         // `prewarm`, not `request`: the worker leaves its iterator open on that
         // frame, so the frames after the jump come from a reader that never has
         // to seek either.
-        cursor.prewarm(timelineToSourceMs(clip, atMs) / 1000);
+        cursor.prewarm(
+          timelineToSourceMs(clip, atMs) / 1000,
+          clipShutter(clip, atMs, timelineFps(state.project, state.assets), rate),
+        );
         this.prerolls.set(clip.id, { cursor, timelineMs });
       },
     );

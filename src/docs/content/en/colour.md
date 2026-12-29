@@ -19,11 +19,25 @@ A good order to work in:
 | `ui:inspector.adjust.vignette` | Darkens the corners, to draw the eye to the centre |
 | `ui:inspector.adjust.blur` | Blurs the whole picture, for a background behind a text |
 | `ui:inspector.adjust.sharpen` | Brings out the details. A little is enough, too much looks harsh |
+| `ui:inspector.adjust.motionBlur` | Blurs what moves and leaves the rest sharp, see below |
 
 - To compare with the original, press `key:ctrl+Z` then `key:ctrl+shift+Z`.
 - `ui:inspector.reset` clears all the adjustments of the clip.
 - Your screen may mislead you: the [scopes](../preview/#reading-the-scopes) measure the picture.
 - Each of these settings can change over time with [keyframes](../animation/).
+
+### Making movement smoother
+
+Footage shot with a fast shutter, or captured from a game, looks jerky because every frame is perfectly sharp. `ui:inspector.adjust.motionBlur` follows what moves between the frames and adds the blur a camera would have recorded.
+
+- **50%** looks like a camera: start there. It is also what the effect of the same name sets. Above 100%, the blur becomes a style.
+- What stands still stays sharp: a caption in the footage, a logo, the interface of a game.
+- It works on video clips only, and reads the movement inside the footage: a zoom or a slide added in SelfCut is not blurred.
+- On a clip that is slowed down, it also rebuilds the frames in between.
+
+While playing, the preview shows a lighter version. Pause to see the picture as it will be exported. **The blur disappears while playing?** The computer cannot keep up: it is still there when paused, and in the export. The export takes longer with this setting.
+
+**The outline of an object looks torn?** The movement is too fast or too repetitive to follow, such as a fence going past. Lower the setting for that shot, or split the clip around it.
 
 To correct a single part of the picture, such as a sky or a face, see [Adjusting part of the picture](../areas-animation/#adjusting-part-of-the-picture).
 

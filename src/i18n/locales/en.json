@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "Vignette",
   "inspector.adjust.blur": "Blur",
   "inspector.adjust.sharpen": "Sharpen",
+  "inspector.adjust.motionBlur": "Motion blur",
   "inspector.curves": "Curves",
   "inspector.curves.hint": "Drag to add or move · double-click to remove",
   "inspector.curves.master": "RGB (master)",

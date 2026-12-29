@@ -4,6 +4,8 @@
  * decoder, the main thread only ever sees transferred VideoFrames.
  */
 
+import type { Shutter } from '../media/exposure';
+
 /** Open a decode cursor for a clip of `assetId`, backed by `file`. */
 export interface CreateCursorMessage {
   type: 'create';
@@ -25,6 +27,8 @@ export interface RequestFrameMessage {
    * output frames and there is nothing to invent.
    */
   blend?: boolean;
+  /** Ask for every frame the exposure around `sourceSec` covers (motion blur). */
+  shutter?: Shutter;
 }
 
 export interface DisposeCursorMessage {
@@ -57,6 +61,16 @@ export interface FrameMessage {
    * `frame` exactly. Absent whenever `next` is.
    */
   mix?: number;
+  /**
+   * The exposure `frame` is the middle of, when the request carried a shutter:
+   * the frames to rebuild it from, in time order, `frame` not included as such
+   * (its own copy is among them).
+   */
+  exposure?: {
+    frames: { frame: VideoFrame; timestamp: number }[];
+    centerSec: number;
+    halfSec: number;
+  };
   /** Container rotation in degrees (0 | 90 | 180 | 270). */
   rotation: number;
   /** Post-rotation display size (what the compositor lays out with). */

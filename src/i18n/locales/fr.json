@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "Vignettage",
   "inspector.adjust.blur": "Flou",
   "inspector.adjust.sharpen": "Netteté",
+  "inspector.adjust.motionBlur": "Flou de mouvement",
   "inspector.curves": "Courbes",
   "inspector.curves.hint": "Glisser pour ajouter ou déplacer · double-clic pour retirer",
   "inspector.curves.master": "RVB (maître)",

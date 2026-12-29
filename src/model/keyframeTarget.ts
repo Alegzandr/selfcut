@@ -30,7 +30,14 @@ export const COLOR_PROPS: ColorProp[] = [
   'vignette',
   'blur',
   'sharpen',
+  'motionBlur',
 ];
+
+/**
+ * The ones a whole lane can carry. Motion blur is rebuilt from the frames around
+ * the one on screen, and a lane is a finished picture that has none.
+ */
+export const TRACK_COLOR_PROPS: ColorProp[] = COLOR_PROPS.filter((prop) => prop !== 'motionBlur');
 
 const COLOR_PROP_SET = new Set<string>(COLOR_PROPS);
 

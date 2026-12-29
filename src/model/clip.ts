@@ -14,6 +14,7 @@ import {
   TextClip,
   isTrackPlayable,
 } from '../types';
+import type { Shutter } from '../media/exposure';
 import { sampleChannel, scaleChannel, shiftChannel, sliceChannel } from './animation';
 import { buildCurveTexture, curvesAreIdentity } from './curves';
 import { hasVelocity, rampDurationMs, rateAt, sourceOffsetAtTimeline } from './velocity';
@@ -240,6 +241,40 @@ export function resolveBlur(clip: Clip, timelineMs: number): number {
   const b = clip.color?.blur;
   if (b === undefined) return 0;
   return Math.max(0, sampleChannel(b, timelineMs - clip.timelineStartMs));
+}
+
+/**
+ * Motion blur amount at a timeline time, as a share of the frame interval the
+ * shutter stays open (0.5 is a 180° shutter). Apart from `resolveColor` for the
+ * same reason as `resolveBlur`, and one more: it needs frames that are not on
+ * screen, so it is asked for while decoding, before there is a picture to grade.
+ */
+export function resolveMotionBlur(clip: Clip, timelineMs: number): number {
+  const b = clip.color?.motionBlur;
+  if (b === undefined) return 0;
+  return Math.max(0, sampleChannel(b, timelineMs - clip.timelineStartMs));
+}
+
+/**
+ * How a clip's frames are exposed at an instant, or undefined when they are
+ * shown as shot. `outputFps` is the rate of the picture being made; `rate` is
+ * the speed of the compositions the clip is nested in.
+ */
+export function clipShutter(
+  clip: Clip,
+  timelineMs: number,
+  outputFps: number,
+  rate = 1,
+): Shutter | undefined {
+  const amount = resolveMotionBlur(clip, timelineMs);
+  const speed = Math.abs(clipRateAt(clip, timelineMs) * rate);
+  if (amount <= 0 || !(speed > 0)) return undefined;
+  return {
+    amount,
+    rate: speed,
+    outputStepSec: 1 / outputFps,
+    interpolate: shouldBlendFrames(clip, timelineMs),
+  };
 }
 
 /** A mask's animated transform sampled to plain numbers at a clip-local time. */

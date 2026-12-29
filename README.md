@@ -36,7 +36,7 @@ the inspector, which is grouped by what you are doing: sound, timing, framing,
 colour, and the areas of the picture.
 
 **Grade.** Brightness, contrast, saturation, white balance, tint, vignette,
-blur and sharpening; per-channel tone curves; `.cube` LUTs imported into the project and reused
+blur, sharpening, and a motion blur rebuilt from the movement in the footage; per-channel tone curves; `.cube` LUTs imported into the project and reused
 across clips; chroma key for a green screen. Waveform, RGB parade, histogram and
 vectorscope to check the result.
 

@@ -172,6 +172,7 @@
   "inspector.adjust.vignette": "비네트",
   "inspector.adjust.blur": "흐림",
   "inspector.adjust.sharpen": "선명도",
+  "inspector.adjust.motionBlur": "모션 블러",
   "inspector.curves": "커브",
   "inspector.curves.hint": "끌어서 추가하거나 옮기고 · 두 번 클릭하면 삭제됩니다",
   "inspector.curves.master": "RGB(마스터)",
