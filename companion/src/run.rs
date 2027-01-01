@@ -136,7 +136,7 @@ fn tray_app(mut config: Config, link: Option<String>) -> ExitCode {
         #[cfg(debug_assertions)]
         crate::rehearsal::at("start");
         scratch::purge(&config.state_dir);
-        outputs::purge(&config.state_dir);
+        tokio::spawn(outputs::purge(&config.state_dir).purge_again());
         let listener = server::bind(&config.ports).await.map_err(|err| {
             let ports: Vec<_> = config.ports.iter().map(u16::to_string).collect();
             format!("no free port among {}: {err}", ports.join(", "))

@@ -328,7 +328,8 @@ impl Hub {
         }
     }
 
-    /// Close every page a credential opened.
+    /// Close every page a credential opened. Worth looking at again also when it
+    /// had none: there is one pairing less.
     pub fn remove_credential(&self, credential: CredentialId) {
         let pages: Vec<_> = {
             let state = self.state();
@@ -338,6 +339,7 @@ impl Hub {
         for page in pages {
             self.remove(page);
         }
+        self.notify();
     }
 }
 

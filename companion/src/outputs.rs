@@ -63,7 +63,7 @@ pub struct Draft {
 /// The suffix of a file that is still being written.
 const PART: &str = "part";
 
-struct Record(PathBuf);
+pub struct Record(PathBuf);
 
 impl Record {
     /// `None` when it cannot be kept, which is no reason not to render.
@@ -90,8 +90,9 @@ impl Drop for Record {
 
 /// Remove what a Companion that was killed was in the middle of writing. Only
 /// for the process holding the instance lock, before it writes anything.
-pub fn purge(state_dir: &Path) {
+pub fn purge(state_dir: &Path) -> Leftovers {
     let folder = state_dir.join("drafts");
+    let mut found = Vec::new();
     for record in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let record = Record(record.path());
         let temp: Option<PathBuf> =
@@ -101,6 +102,25 @@ pub fn purge(state_dir: &Path) {
         // On a drive that is not there today, perhaps. Kept for another day.
         if removed.is_err() && !temp.parent().is_some_and(Path::is_dir) {
             std::mem::forget(record);
+        } else {
+            found.push((temp, record));
+        }
+    }
+    Leftovers(found)
+}
+
+/// The ffmpeg of a killed Companion ends a moment after it. Until then it may
+/// hold its file, or only be about to create it.
+pub struct Leftovers(Vec<(PathBuf, Record)>);
+
+impl Leftovers {
+    pub async fn purge_again(self) {
+        if self.0.is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        for (temp, _record) in self.0 {
+            let _ = std::fs::remove_file(temp);
         }
     }
 }

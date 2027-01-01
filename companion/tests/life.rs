@@ -269,6 +269,27 @@ async fn what_a_killed_export_wrote_is_gone_at_the_next_start() {
     eventually("the draft is gone", || files(&folder).is_empty()).await;
 }
 
+/// Its ffmpeg outlives it for a moment, and may only then create the file.
+#[tokio::test]
+async fn nor_does_an_ffmpeg_left_behind_bring_it_back() {
+    let machine = Machine::new();
+    let slow = machine.home().join("ffmpeg");
+    let script = "#!/bin/sh\ncase \"$*\" in *.part*) sleep 2;; esac\nexec ffmpeg \"$@\"\n";
+    std::fs::write(&slow, script).unwrap();
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let running = machine.start(&["--ffmpeg", slow.to_str().unwrap()]).await;
+    let port = machine.instance().unwrap()["port"].as_u64().unwrap() as u16;
+    let secret = machine.instance().unwrap()["secret"].as_str().unwrap().to_owned();
+    let page = common::pair(port, &secret).await;
+    common::begin_encode(port, &page).await;
+    drop(running);
+    let _next = machine.start(&[]).await;
+    // By then that ffmpeg has started, found its input closed, and ended.
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    let folder = machine.home().join("SelfCut/Renders");
+    eventually("it is gone for good", || files(&folder).is_empty()).await;
+}
+
 /// Releases that crash, hang, and work, one after the other, on a machine that
 /// updates itself.
 #[tokio::test]
@@ -355,7 +376,7 @@ async fn it_closes_with_the_editor_and_not_before() {
 
     // A reload.
     drop(tab);
-    tokio::time::sleep(second).await;
+    tokio::time::sleep(second / 4).await;
     let tab = common::connect_tab(port, &page).await;
     tokio::time::sleep(4 * second).await;
     assert!(ended(&mut running).is_none(), "the tab came back");
@@ -375,7 +396,7 @@ async fn it_closes_with_the_editor_and_not_before() {
     eventually("it runs", || machine.instance().is_some()).await;
     let port = machine.instance().unwrap()["port"].as_u64().unwrap() as u16;
     drop(common::connect_tab(port, &page).await);
-    tokio::time::sleep(7 * second).await;
+    tokio::time::sleep(3 * second).await;
     assert!(ended(&mut running).is_some(), "the tab left");
 
     // Nobody came after all.

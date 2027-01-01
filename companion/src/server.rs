@@ -400,6 +400,11 @@ async fn talk(app: App, page: Page, mut socket: WebSocket) {
                 if heard.elapsed() > SILENCE
                     || !send(&mut socket, Message::Ping(Default::default())).await
                 {
+                    // Not how a closed tab ends. The machine slept, more likely,
+                    // and a tab in the background is slow to come back.
+                    if role == Role::Tab {
+                        app.visit.expect();
+                    }
                     break;
                 }
             }

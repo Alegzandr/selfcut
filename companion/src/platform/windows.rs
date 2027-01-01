@@ -13,7 +13,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
     STD_OUTPUT_HANDLE, SetStdHandle,
@@ -29,6 +31,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+use crate::log;
 
 pub fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
@@ -104,10 +108,27 @@ pub fn kill(pid: u32) {
 /// A web address or a folder, in whatever the user opens it with.
 pub fn open(target: impl AsRef<OsStr>) {
     let (verb, target) = (wide("open"), wide(target));
-    // SAFETY: both strings are null-terminated and live through the call.
-    unsafe {
-        ShellExecuteW(null_mut(), verb.as_ptr(), target.as_ptr(), null(), null(), SW_SHOWNORMAL)
-    };
+    // What handles it may be a shell extension, which wants COM set up in its
+    // own way: on a thread of its own, and not on one of the runtime's.
+    std::thread::spawn(move || {
+        let how = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32;
+        // SAFETY: both strings are null-terminated and live through the call, and
+        // COM is given back as often as it was taken.
+        let result = unsafe {
+            let ready = CoInitializeEx(null(), how) >= 0;
+            let (verb, target) = (verb.as_ptr(), target.as_ptr());
+            let result =
+                ShellExecuteW(null_mut(), verb, target, null(), null(), SW_SHOWNORMAL) as isize;
+            if ready {
+                CoUninitialize();
+            }
+            result
+        };
+        // An error code dressed up as a handle.
+        if result <= 32 {
+            log!("cannot open: error {result}");
+        }
+    });
 }
 
 /// Show a file in its folder, selected.
