@@ -43,7 +43,7 @@ You do this once per browser.
 
 ## Opening and closing
 
-Once connected, the Companion opens with SelfCut and closes by itself about 30 seconds after you leave the last SelfCut tab. If an export or an agent is still at work, it waits for them.
+Once connected, the Companion opens with SelfCut and closes by itself about 10 seconds after you leave the last SelfCut tab. If an export or an agent is still at work, it waits for them.
 
 Your browser asks to confirm when SelfCut opens it. Tick the box that always allows it, and the question does not come back. If the Companion does not open three times in a row, SelfCut stops trying until you connect again or a ProRes export needs it.
 
@@ -69,14 +69,13 @@ The Companion has no window. It is an icon next to the clock on Windows and Linu
 
 | Entry | What it does |
 | --- | --- |
-| **Ready, nothing connected** | The Companion is running, and neither an editor nor an agent is using it |
-| **Connected to the editor** | SelfCut is open and connected. When an agent works, its name appears here |
 | **Open SelfCut** | Opens the editor in your browser |
 | **Open renders folder** | Opens the folder where its exports arrive |
-| **Forget paired browsers** | Withdraws the access of every browser. Each one has to connect again |
-| **Version, up to date** | Click to look for a new version |
-| **Restart to update** | A new version is ready. Click to switch to it now, or leave it: it happens by itself later |
+| **Forget paired browsers** | Withdraws the access of every browser. Each one has to connect again. Shown only if there is one |
+| **Restart to update** | Shown only when a new version is ready. Click to switch to it now, or leave it: it happens by itself later |
 | **Quit** | Closes the Companion. It opens again the next time you open SelfCut, or when an agent needs it |
+
+Leave the pointer on the icon to see its version and who is using it: the editor, or an agent by its name.
 
 If you do not see the icon on Windows, click the arrow next to the clock: Windows hides some of them there. On Linux, some desktops such as GNOME only show it with an extension. The Companion works without it.
 
@@ -84,7 +83,7 @@ It does not start with your computer. If you or an agent opened it and SelfCut n
 
 ## Updates
 
-They happen on their own, without a window or a question. The Companion waits until nobody is using it to restart. If a new version does not start, the one before comes back by itself.
+They happen on their own, without a window or a question. The Companion looks for a new version each time it opens, then twice a day. The Companion waits until nobody is using it to restart. If a new version does not start, the one before comes back by itself.
 
 You can also install it again over the old one. If an export is in progress, the installation waits up to a minute for it, then leaves the old version in place: do it again once the export is done.
 

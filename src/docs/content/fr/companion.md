@@ -43,7 +43,7 @@ C'est à faire une fois par navigateur.
 
 ## L'ouverture et la fermeture
 
-Une fois connecté, le Companion s'ouvre avec SelfCut et se ferme tout seul environ 30 secondes après que vous avez quitté le dernier onglet de SelfCut. Si un export ou un agent travaille encore, il attend la fin.
+Une fois connecté, le Companion s'ouvre avec SelfCut et se ferme tout seul environ 10 secondes après que vous avez quitté le dernier onglet de SelfCut. Si un export ou un agent travaille encore, il attend la fin.
 
 Votre navigateur demande une confirmation quand SelfCut l'ouvre. Cochez la case qui l'autorise toujours, et la question ne revient plus. Si le Companion ne s'ouvre pas trois fois de suite, SelfCut n'essaie plus, jusqu'à ce que vous vous reconnectiez ou qu'un export en ProRes en ait besoin.
 
@@ -69,14 +69,13 @@ Le Companion n'a pas de fenêtre. C'est une icône près de l'horloge sous Windo
 
 | Ligne | Ce qu'elle fait |
 | --- | --- |
-| **Ready, nothing connected** | Le Companion tourne, et ni un éditeur ni un agent ne s'en sert |
-| **Connected to the editor** | SelfCut est ouvert et connecté. Quand un agent travaille, son nom apparaît ici |
 | **Open SelfCut** | Ouvre l'éditeur dans votre navigateur |
 | **Open renders folder** | Ouvre le dossier où arrivent ses exports |
-| **Forget paired browsers** | Retire l'accès de tous les navigateurs. Chacun devra se reconnecter |
-| **Version, up to date** | Cliquez pour chercher une nouvelle version |
-| **Restart to update** | Une nouvelle version est prête. Cliquez pour y passer tout de suite, ou laissez faire : cela se fera tout seul plus tard |
+| **Forget paired browsers** | Retire l'accès de tous les navigateurs. Chacun devra se reconnecter. N'apparaît que s'il y en a un |
+| **Restart to update** | N'apparaît que si une nouvelle version est prête. Cliquez pour y passer tout de suite, ou laissez faire : cela se fera tout seul plus tard |
 | **Quit** | Ferme le Companion. Il se rouvre la prochaine fois que vous ouvrez SelfCut, ou quand un agent en a besoin |
+
+Laissez le pointeur sur l'icône pour voir sa version et qui s'en sert : l'éditeur, ou un agent par son nom.
 
 Si vous ne voyez pas l'icône sous Windows, cliquez sur la flèche près de l'horloge : Windows en range certaines à cet endroit. Sous Linux, certains bureaux comme GNOME ne l'affichent qu'avec une extension. Le Companion fonctionne sans elle.
 
@@ -84,7 +83,7 @@ Il ne démarre pas avec votre ordinateur. Si vous ou un agent l'avez ouvert et q
 
 ## Les mises à jour
 
-Elles se font toutes seules, sans fenêtre ni question. Le Companion attend que personne ne s'en serve pour redémarrer. Si une nouvelle version ne démarre pas, la précédente revient d'elle-même.
+Elles se font toutes seules, sans fenêtre ni question. Le Companion cherche une nouvelle version à chaque ouverture, puis deux fois par jour. Le Companion attend que personne ne s'en serve pour redémarrer. Si une nouvelle version ne démarre pas, la précédente revient d'elle-même.
 
 Vous pouvez aussi l'installer de nouveau par-dessus l'ancienne. Si un export est en cours, l'installation l'attend une minute au plus, puis laisse l'ancienne version en place : recommencez une fois l'export fini.
 

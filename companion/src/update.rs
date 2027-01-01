@@ -16,7 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::sync::{Notify, watch};
+use tokio::sync::watch;
 
 use crate::app::{App, Exit};
 use crate::config;
@@ -302,78 +302,34 @@ pub fn apply(source: &Source, state_dir: &Path) -> Result<Option<Version>> {
     Ok(Some(update.version))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Stage {
-    Unknown,
-    Checking,
-    Current,
-    /// Installed, and used from the next start.
-    Ready(Version),
-    Failed,
-    /// Not the installed copy: someone else's to update.
-    Unavailable,
-}
-
-#[derive(Clone)]
-pub struct Updates(Arc<Inner>);
-
-struct Inner {
-    stage: watch::Sender<Stage>,
-    now: Notify,
-}
-
-impl Default for Updates {
-    fn default() -> Self {
-        let stage = watch::channel(Stage::Unavailable).0;
-        Self(Arc::new(Inner { stage, now: Notify::new() }))
-    }
-}
+/// The version that is installed and waits for a restart, once there is one.
+#[derive(Clone, Default)]
+pub struct Updates(Arc<watch::Sender<Option<Version>>>);
 
 impl Updates {
-    pub fn watch(&self) -> watch::Receiver<Stage> {
-        self.0.stage.subscribe()
+    pub fn watch(&self) -> watch::Receiver<Option<Version>> {
+        self.0.subscribe()
     }
 
-    /// Installed, and waiting for a restart.
     pub fn is_ready(&self) -> bool {
-        matches!(*self.0.stage.borrow(), Stage::Ready(_))
-    }
-
-    /// The line in the menu: a check, or the restart it led to.
-    pub fn clicked(&self, app: &App) {
-        if self.is_ready() {
-            app.exit(Exit::Restart);
-        } else {
-            self.0.now.notify_one();
-        }
+        self.0.borrow().is_some()
     }
 
     /// Runs as long as the app does. Failures are for the log: nobody asked for
     /// an update, so nobody needs to know that there is none.
     pub async fn run(self, app: App, source: Source) {
-        self.0.stage.send_replace(Stage::Unknown);
         loop {
-            self.0.stage.send_replace(Stage::Checking);
             let (source, state_dir) = (source.clone(), app.config.state_dir.clone());
-            let stage = match blocking(move || apply(&source, &state_dir)).await {
-                Ok(None) => Stage::Current,
+            match blocking(move || apply(&source, &state_dir)).await {
+                Ok(None) => {}
                 Ok(Some(version)) => {
                     log!("update to {version} installed");
-                    Stage::Ready(version)
+                    self.0.send_replace(Some(version));
+                    return restart_when_idle(app).await;
                 }
-                Err(err) => {
-                    log!("{}", err.message);
-                    Stage::Failed
-                }
-            };
-            self.0.stage.send_replace(stage.clone());
-            if matches!(stage, Stage::Ready(_)) {
-                return restart_when_idle(app).await;
+                Err(err) => log!("{}", err.message),
             }
-            tokio::select! {
-                () = tokio::time::sleep(EVERY) => {}
-                () = self.0.now.notified() => {}
-            }
+            tokio::time::sleep(EVERY).await;
         }
     }
 }

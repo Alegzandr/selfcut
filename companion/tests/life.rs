@@ -355,7 +355,7 @@ async fn it_closes_with_the_editor_and_not_before() {
 
     // A reload.
     drop(tab);
-    tokio::time::sleep(second).await;
+    tokio::time::sleep(second / 4).await;
     let tab = common::connect_tab(port, &page).await;
     tokio::time::sleep(4 * second).await;
     assert!(ended(&mut running).is_none(), "the tab came back");
@@ -375,7 +375,7 @@ async fn it_closes_with_the_editor_and_not_before() {
     eventually("it runs", || machine.instance().is_some()).await;
     let port = machine.instance().unwrap()["port"].as_u64().unwrap() as u16;
     drop(common::connect_tab(port, &page).await);
-    tokio::time::sleep(7 * second).await;
+    tokio::time::sleep(3 * second).await;
     assert!(ended(&mut running).is_some(), "the tab left");
 
     // Nobody came after all.

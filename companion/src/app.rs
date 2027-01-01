@@ -171,6 +171,10 @@ impl App {
         self.exit.send_replace(Some(how));
     }
 
+    pub fn is_exiting(&self) -> bool {
+        self.exit.borrow().is_some()
+    }
+
     pub async fn exiting(&self) -> Exit {
         let mut exit = self.exit.subscribe();
         match exit.wait_for(Option::is_some).await {
@@ -242,9 +246,8 @@ impl Drop for Present {
 /// How long the page behind a link gets to connect: the browser may first ask
 /// its own question about the local network.
 const ARRIVES: Duration = Duration::from_secs(120);
-/// How long after the last tab is gone. A reload, or a page that lost its
-/// connection for a moment, is back well before.
-const LEAVES: Duration = Duration::from_secs(30);
+/// How long after the last tab is gone. A reload is back well before.
+const LEAVES: Duration = Duration::from_secs(10);
 
 /// Until when the app stays for the editor. `None` when it was not started for
 /// one and none came: it then stays until it is told to quit.
@@ -252,7 +255,7 @@ const LEAVES: Duration = Duration::from_secs(30);
 pub struct Visit(Arc<Mutex<Option<Instant>>>);
 
 impl Visit {
-    /// A page is on its way.
+    /// A page is on its way, or went silent without leaving.
     pub fn expect(&self) {
         self.stay(ARRIVES);
     }

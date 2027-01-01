@@ -57,23 +57,17 @@ impl Tray for Item {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let lines = self.look.lines().into_iter().map(|line| match line {
             Line::Separator => MenuItem::Separator,
-            Line::Text(text) => item(None, &text, false),
-            Line::Item(action, text, enabled) => item(Some(action), &text, enabled),
+            Line::Item(action, text) => item(action, &text),
         });
         lines.collect()
     }
 }
 
-fn item(action: Option<Action>, text: &str, enabled: bool) -> MenuItem<Item> {
+fn item(action: Action, text: &str) -> MenuItem<Item> {
     StandardItem {
         // A single underscore would mark the next letter as a shortcut.
         label: text.replace('_', "__"),
-        enabled,
-        activate: Box::new(move |item: &mut Item| {
-            if let Some(action) = action {
-                act(&item.app, action);
-            }
-        }),
+        activate: Box::new(move |item: &mut Item| act(&item.app, action)),
         ..Default::default()
     }
     .into()

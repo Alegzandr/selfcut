@@ -50,8 +50,9 @@ administrator rights, no wizard. It does not start at login: the editor opens it
 as it loads, an agent when it first needs it. Over a running Companion that is exporting or
 converting, it waits up to a minute, then gives up and says so.
 
-**Closing.** It closes with the editor: 30 s after the last tab is gone, or 2
-minutes after a link when no tab came. It first waits for whatever else is there:
+**Closing.** It closes with the editor: 10 s after the last tab is gone, or 2
+minutes after a link when no tab came, or after a tab went silent without closing
+(the machine slept). It first waits for whatever else is there:
 an agent, the engine, a job. Started by hand or by an agent, it stays until a tab
 has been connected to it, or until it is told to quit. With `--no-tray` it always
 stays. When an update is waiting, it restarts into it instead, with
